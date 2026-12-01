@@ -6,10 +6,11 @@
 .membership-title h2{margin:4px 0;font:600 clamp(24px,3vw,34px)/1.1 Fraunces,Georgia,serif;color:#17352d}
 .membership-title>div>p:last-child{margin:6px 0 0;color:#687a71;font-size:13px}
 .membership-title #membership-updated{margin:0;color:#718078;font-size:12px;text-align:right}
-.membership-report-filters{display:grid;grid-template-columns:repeat(2,minmax(180px,1fr)) auto;align-items:end;gap:14px;padding:18px 20px;margin-bottom:12px;background:#172720;border-radius:14px;color:#eaf2ed}
+.membership-report-filters{display:grid;grid-template-columns:repeat(2,minmax(180px,1fr)) auto auto;align-items:end;gap:14px;padding:18px 20px;margin-bottom:12px;background:#172720;border-radius:14px;color:#eaf2ed}
 .membership-report-filters label{display:grid;gap:7px;color:#c4d0c8;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .membership-report-filters input{height:42px;min-width:0;padding:8px 11px;border:1px solid #53645b;border-radius:9px;background:#24352d;color:#f5faf7;font:500 14px "DM Sans",sans-serif;color-scheme:dark}
 .membership-report-filters button{height:42px;padding:0 18px;border:0;border-radius:9px;background:#23a48f;color:#fff;font-weight:700;cursor:pointer}
+.membership-report-filters button.secondary{background:#eaf2ed;color:#172720}
 .membership-report-filters button:disabled{opacity:.65;cursor:wait}
 .membership-report-status{min-height:20px;margin:8px 2px 12px;color:#60756a;font-size:12px}
 .membership-report-status.error{color:#a13d35}

@@ -19,13 +19,14 @@
     <div class="live"><i></i> MySQL replica</div>
   </header>
   <main>
-    <div class="component-title membership-title"><div><p class="eyebrow">Security Deposit · SDeposit</p><h2>Security Deposit report</h2><p>Collections from the replicated Membership Payments table, joined to MembershipDetails by ApplyID.</p></div><p id="membership-updated"></p></div>
+    <div class="component-title membership-title"><div><p class="eyebrow">Security Deposit · SDeposit</p><h2>Security Deposit report</h2><p>Combined collections from the local Membership, Catbalogan, Villa, and Basey databases.</p></div><p id="membership-updated"></p></div>
     <form id="membership-report-filters" class="membership-report-filters">
       <label>Deposit date from<input id="sd-from" type="date" value="2013-01-01" required></label>
       <label>Deposit date to<input id="sd-to" type="date" required></label>
       <button type="submit">Refresh report</button>
+      <button id="membership-export" class="secondary" type="button">Export details to Excel</button>
     </form>
-    <p id="membership-report-status" class="membership-report-status" role="status" aria-live="polite">Loading Security Deposit data from the Membership replica…</p>
+    <p id="membership-report-status" class="membership-report-status" role="status" aria-live="polite">Loading Security Deposit data from the local Membership databases…</p>
     <section id="sd-summary" class="sd-summary" aria-label="Security Deposit summary"></section>
     <p id="sd-quality-note" class="sd-quality-note" hidden></p>
     <section class="sd-charts" aria-label="Security Deposit analysis">
@@ -36,8 +37,8 @@
       <div class="sd-panel-heading sd-detail-heading"><div><p class="eyebrow">Source records</p><h3>Security Deposit details</h3><p>Search ApplyID, receipt OR, account, member, or area. Up to 500 matching records are shown.</p></div><label>Find records<input id="sd-search" type="search" maxlength="100" placeholder="ApplyID, OR, account, member, area"></label></div>
       <div class="sd-table-wrap" tabindex="0" aria-label="Security Deposit detail records"><table><thead><tr><th>Deposit date</th><th>ApplyID</th><th>Member</th><th>Account no.</th><th>Area</th><th>Book</th><th>SD OR</th><th>Source</th><th>Deposit amount</th></tr></thead><tbody id="sd-detail-rows"></tbody></table></div>
     </section>
-    <p class="sd-source-note">Source: <code>membership_replica.payment_membership_replica</code>, source <code>main</code>. Repeated joined rows with the same ApplyID, deposit amount, date, and OR are counted once. Rows without a deposit date are excluded from date-filtered totals.</p>
+    <p class="sd-source-note">Sources: local SQL Server databases <code>Membership</code>, <code>Membership_catb</code>, <code>membership_villa</code>, and <code>membership_basey</code> using <code>dbo.Payments</code> joined to <code>dbo.MembershipDetails</code> by ApplyID. Repeated payment rows with the same ApplyID, deposit amount, date, and OR are counted once per database.</p>
   </main>
-  <script type="module" src="/membership-report.js?v=1"></script>
+  <script type="module" src="/membership-report.js?v=3"></script>
 </body>
 </html>
