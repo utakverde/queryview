@@ -49,6 +49,8 @@ Most reports use read-only database access. Membership Posting at `/itdata#membe
 
 ### Lifeline paid posting
 
+Under **Post verified Lifeline payments**, choose one `.xlsx` workbook, select its bill month, then enter the paid date and OR. Click **Verify and preview** to check all four offices. Use **Default bill month** for sheets without a Bill Month column. Late Bills, BAPA worksheets, accounts found in BAPA history, and accounts with multiple regular matches are excluded from posting. The preview includes all eligible accounts from that workbook and bill month, with up to 25,000 account numbers supported per month. Imported payments use each office’s NSLF collector, and bills in offices without exactly one NSLF user are blocked.
+
 At `/lifeline-paid-posting`, generate the eligible zero-bill account list and select individual records, the visible page, or all matches in the current worksheet/search (maximum 5,000 per batch). Choose each included office's teller, the paid date, and one OR, then **Preview selected payments**. The preview reads live bills and shows ready, already-paid, and blocked accounts. **Post reviewed payments** uses those reviewed values; changed bills and existing payments are skipped. Previews expire after 10 minutes and can be executed once. The page shows per-account results and recent SQLite batch history with details and Excel export. Regular and BAPA individual bills use their respective billing tables.
 
 Run `node lifeline_posting.test.mjs` to check posting eligibility, changed-record protection, duplicate submission handling, BAPA routing, and audit results using an in-memory test database.

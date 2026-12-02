@@ -1841,6 +1841,10 @@ const server=http.createServer(async(req,res)=>{
       if(!valid)return json(res,400,{error:'Invalid lifeline report filters'});
       return json(res,200,await lifelineReport(filters,u.searchParams.get('refresh')==='1'));
     }
+    if(req.method==='GET'&&['/worksheet-reader.js','/lifeline-import.js'].includes(u.pathname))return staticFile(res,path.join(webDir,u.pathname.slice(1)));
+    if(req.method==='POST'&&u.pathname==='/api/lifeline-posting/match'){
+      try{return json(res,200,{rows:await lifelinePosting().matchAccounts(await requestJson(req))})}catch(error){console.error(error);return json(res,400,{error:'Unable to match the imported accounts. Check the account list and connections to all four offices.'})}
+    }
     if(req.method==='GET'&&u.pathname==='/api/lifeline-posting/history')return json(res,200,lifelinePosting().history());
     if(req.method==='POST'&&u.pathname==='/api/lifeline-posting/preview'){
       try{return json(res,200,await lifelinePosting().preview(await requestJson(req)))}catch(error){return json(res,400,{error:error.message})}
