@@ -1,4 +1,4 @@
-import { depositMonths, depositHistorySql, matchDepositHistory, depositAnalysisRow } from './membership_deposit_analysis.mjs';
+import { depositMonths, depositHistorySql, latestDepositBillSql, applyLatestDepositBills, matchDepositHistory, depositAnalysisRow } from './membership_deposit_analysis.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { bapaReport } from './bapa_reports.mjs';
 import { validateWorkspaceQueries, parseWorkspaceOutput } from './mysql_workspace.mjs';
@@ -1263,7 +1263,7 @@ async function staticFile(res,file){
     const extension=path.extname(file),type={'.html':'text/html','.css':'text/css','.js':'text/javascript'}[extension]??'application/octet-stream';
     if(extension==='.html'){
       let content=await fs.readFile(file,'utf8');
-      const mainNav='<nav aria-label="Main reports"><details class="collection-menu"><summary>Reports</summary><div class="collection-menu-items"><a href="/">Tables</a><a href="/visual-report">Graphs</a></div></details><details class="collection-menu"><summary>Billing</summary><div class="collection-menu-items"><details class="collection-menu-submenu"><summary>Collection</summary><div class="collection-menu-items"><a href="/cash-flow">Cash Flow</a><a href="/collection-monitoring">Collection Monitoring</a><a href="/collection-components">Collection Components</a><a href="/collector-report">Collector Report</a><a href="/lifeline-collection">Lifeline Collection</a><a href="/non-power-bill-collection">Non-Power Bill Collection</a><a href="/lifeline-report">Lifeline</a><a href="/delinquent-report">Delinquent Consumers</a></div></details><details class="collection-menu-submenu"><summary>CNPL</summary><div class="collection-menu-items"><a href="/cnpl-accounts">Account List</a><a href="/cnpl-collection-monitoring">Collection Monitoring</a></div></details><details class="collection-menu-submenu"><summary>Sales</summary><div class="collection-menu-items"><a href="/monthly-sales-report">Monthly SR</a><a href="/overall-sales">Overall Sales Report</a><a href="/sales-by-area">Sales by Area</a><a href="/ninja-vat">Ninja VAT</a><a href="/accounting-report">Accounting Account Codes</a><a href="/accounting-by-municipality">RateCode by Municipality</a><a href="/sales-register">Sales Register</a><a href="/sales-register-recap">Sales Register Recap</a></div></details><details class="collection-menu-submenu"><summary>Billing System</summary><div class="collection-menu-items"><a href="/bills-inquiry">Bills Inquiry</a><details class="collection-menu-submenu"><summary>Regular</summary><div class="collection-menu-items"><a href="/?report=billing-summary">Billing Summary</a></div></details><details class="collection-menu-submenu"><summary>Net Metering</summary><div class="collection-menu-items"><a href="/netmetering#entry">Manual Post</a><a href="/netmetering#teller">Teller</a><a href="/netmetering#new-consumer">New Consumer</a><a href="/netmetering#reading-schedule">Reading Schedule</a><details class="collection-menu-submenu"><summary>Rates</summary><div class="collection-menu-items" id="netmetering-rate-menu"><a href="/netmetering#rates" id="rates-open">Edit Rates</a><a href="/netmetering#bill-list">All available months</a></div></details><a href="/netmetering#payment-posting">Post Payment</a></div></details><details class="collection-menu-submenu"><summary>BAPA</summary><div class="collection-menu-items"><a href="/itdata#bapa-reports">BAPA Reports</a></div></details></div></details><details class="collection-menu-submenu"><summary>Disco Analysis</summary><div class="collection-menu-items"><a href="/disco-analysis">Disconnection Analysis</a></div></details><details class="collection-menu-submenu"><summary>Route Analysis</summary><div class="collection-menu-items"><a href="/route-reading">Route Monitoring Reading</a><a href="/route-unpaid">Route Monitoring for Unpaid</a></div></details></div></details><details class="collection-menu"><summary>Cashiering</summary><div class="collection-menu-items"><a href="/compromise-agreement-monitoring">Compromise Agreements</a><a href="/receipts">Receipts</a><a href="/compromise-agreement-monitoring#teller">Teller</a></div></details><details class="collection-menu"><summary>Accounting</summary><div class="collection-menu-items"><a href="/membership-accounting">Membership Accounting Codes</a></div></details><details class="collection-menu"><summary>Engineering Analysis</summary><div class="collection-menu-items"><a href="/engineering-data">Feeder Engineering Data</a><a href="/engineering-feeder-ratecode">Feeder and RateCode Summary</a></div></details><a href="/itdata">Infotech Data Reports</a><a href="/settings">Settings</a><details class="collection-menu menu-align-right"><summary>Checker</summary><div class="collection-menu-items"><a href="/rate-checker">Approved-rate Checker</a><a href="/lifeline-checker">Lifeline Variance Checker</a><a href="/lifeline-paid-posting">Lifeline Paid Posting</a></div></details></nav>';
+      const mainNav='<nav aria-label="Main reports"><details class="collection-menu"><summary>Reports</summary><div class="collection-menu-items"><a href="/">Tables</a><a href="/visual-report">Graphs</a></div></details><details class="collection-menu"><summary>Billing</summary><div class="collection-menu-items"><details class="collection-menu-submenu"><summary>Collection</summary><div class="collection-menu-items"><a href="/cash-flow">Cash Flow</a><a href="/collection-monitoring">Collection Monitoring</a><a href="/collection-components">Collection Components</a><a href="/collector-report">Collector Report</a><a href="/lifeline-collection">Lifeline Collection</a><a href="/non-power-bill-collection">Non-Power Bill Collection</a><a href="/lifeline-report">Lifeline</a><a href="/delinquent-report">Delinquent Consumers</a></div></details><details class="collection-menu-submenu"><summary>CNPL</summary><div class="collection-menu-items"><a href="/cnpl-accounts">Account List</a><a href="/cnpl-collection-monitoring">Collection Monitoring</a></div></details><details class="collection-menu-submenu"><summary>Sales</summary><div class="collection-menu-items"><a href="/monthly-sales-report">Monthly SR</a><a href="/overall-sales">Overall Sales Report</a><a href="/sales-by-area">Sales by Area</a><a href="/ninja-vat">Ninja VAT</a><a href="/accounting-report">Accounting Account Codes</a><a href="/accounting-by-municipality">RateCode by Municipality</a><a href="/sales-register">Sales Register</a><a href="/sales-register-recap">Sales Register Recap</a></div></details><details class="collection-menu-submenu"><summary>Billing System</summary><div class="collection-menu-items"><a href="/bills-inquiry">Bills Inquiry</a><a href="/billing-deposit-analysis">Consumption and Bill Deposits</a><details class="collection-menu-submenu"><summary>Regular</summary><div class="collection-menu-items"><a href="/?report=billing-summary">Billing Summary</a></div></details><details class="collection-menu-submenu"><summary>Net Metering</summary><div class="collection-menu-items"><a href="/netmetering#entry">Manual Post</a><a href="/netmetering#teller">Teller</a><a href="/netmetering#new-consumer">New Consumer</a><a href="/netmetering#reading-schedule">Reading Schedule</a><details class="collection-menu-submenu"><summary>Rates</summary><div class="collection-menu-items" id="netmetering-rate-menu"><a href="/netmetering#rates" id="rates-open">Edit Rates</a><a href="/netmetering#bill-list">All available months</a></div></details><a href="/netmetering#payment-posting">Post Payment</a></div></details><details class="collection-menu-submenu"><summary>BAPA</summary><div class="collection-menu-items"><a href="/itdata#bapa-reports">BAPA Reports</a></div></details></div></details><details class="collection-menu-submenu"><summary>Disco Analysis</summary><div class="collection-menu-items"><a href="/disco-analysis">Disconnection Analysis</a></div></details><details class="collection-menu-submenu"><summary>Route Analysis</summary><div class="collection-menu-items"><a href="/route-reading">Route Monitoring Reading</a><a href="/route-unpaid">Route Monitoring for Unpaid</a></div></details></div></details><details class="collection-menu"><summary>Cashiering</summary><div class="collection-menu-items"><a href="/compromise-agreement-monitoring">Compromise Agreements</a><a href="/receipts">Receipts</a><a href="/compromise-agreement-monitoring#teller">Teller</a></div></details><details class="collection-menu"><summary>Accounting</summary><div class="collection-menu-items"><a href="/membership-accounting">Membership Accounting Codes</a></div></details><details class="collection-menu"><summary>Engineering Analysis</summary><div class="collection-menu-items"><a href="/engineering-data">Feeder Engineering Data</a><a href="/engineering-feeder-ratecode">Feeder and RateCode Summary</a></div></details><a href="/itdata">Infotech Data Reports</a><a href="/settings">Settings</a><details class="collection-menu menu-align-right"><summary>Checker</summary><div class="collection-menu-items"><a href="/rate-checker">Approved-rate Checker</a><a href="/lifeline-checker">Lifeline Variance Checker</a><a href="/lifeline-paid-posting">Lifeline Paid Posting</a></div></details></nav>';
       content=content.replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/,mainNav);
       content=content.replace('<a href="/membership-accounting">Membership Accounting Codes</a>','<a href="/membership-accounting">Membership Accounting Codes</a><a href="/mfsr">Monthly Financial Statement Report</a><a href="/other-charges-report">Other Charges Collection</a>');
       content=content.replace('<a href="/cnpl-accounts">Account List</a><a href="/collection-monitoring">Collection Monitoring</a>','<a href="/cnpl-accounts">Account List</a><a href="/cnpl-collection-monitoring">Collection Monitoring</a>');
@@ -1412,6 +1412,10 @@ async function membershipSecurityDepositReport(dateFrom,dateTo,search='',exportA
   return{generatedAt:new Date().toISOString(),database:sources.map(item=>item.database).join(', '),databases:sources,table:'dbo.Payments + dbo.MembershipDetails',source:'local SQL Server Membership databases',dateFrom,dateTo,search,rows:exportAll?matches:matches.slice(0,500),truncated:!exportAll&&matches.length>500,matchingRecords:matches.length,byMonth,byArea,quality:{undated:loaded.reduce((sum,item)=>sum+Number(item.quality.undated||0),0),missingOR:loaded.reduce((sum,item)=>sum+Number(item.quality.missingOR||0),0)},totals:{transactions:allRows.length,applications:applications.size,amount,average:allRows.length?amount/allRows.length:0,firstPaymentDate:dates[0]||'',lastPaymentDate:dates.at(-1)||''}};
 }
 
+async function membershipDepositRecords(sources){
+  return (await Promise.all(sources.map(async source=>{const raw=await localMembershipSqlServerAsync(source.database,"SELECT ISNULL(LTRIM(RTRIM(CAST(m.AssignAccountNo AS varchar(100)))),''),LTRIM(RTRIM(ISNULL(m.FirstName,'')+' '+ISNULL(m.MiddleName,'')+' '+ISNULL(m.LastName,'')+' '+ISNULL(m.ExtensionName,''))),p.ApplyID,CAST(p.SDeposit AS decimal(19,4)),CONVERT(varchar(10),p.SDepositDate,23),ISNULL(CAST(p.SDepositOR AS varchar(100)),'') FROM (SELECT ApplyID,SDeposit,SDepositDate,SDepositOR FROM dbo.Payments WHERE SDeposit IS NOT NULL AND SDeposit<>0 GROUP BY ApplyID,SDeposit,SDepositDate,SDepositOR) p LEFT JOIN (SELECT ApplyID,MAX(AssignAccountNo) AssignAccountNo,MAX(FirstName) FirstName,MAX(MiddleName) MiddleName,MAX(LastName) LastName,MAX(ExtensionName) ExtensionName FROM dbo.MembershipDetails GROUP BY ApplyID) m ON m.ApplyID=p.ApplyID ORDER BY p.SDepositDate DESC,p.ApplyID DESC");return parse(raw,['accountNumber','memberName','applyId','amount','depositDate','orNumber']).map(row=>({...row,memberName:row.memberName.replace(/\s+/g,' ').trim(),applyId:Number(row.applyId),amount:Number.isFinite(Number(row.amount))?Number(row.amount):0,source:source.label,database:source.database}))}))).flat();
+}
+
 async function membershipAccountVerification(refresh=false){
   if(!refresh&&membershipAccountVerificationCache&&Date.now()-membershipAccountVerificationCache.cachedAt<5*60*1000)return membershipAccountVerificationCache.payload;
   const sources=membershipReportDatabaseCandidates.map(item=>({...item}));
@@ -1424,7 +1428,7 @@ async function membershipAccountVerification(refresh=false){
     const matched=[...replicaAccounts.values()].filter(row=>row.matches?.some(match=>match.startsWith(`${office.label} · `))).length;
     return{label:office.label,database:office.database,billingAccounts:accounts.size,replicaAccountsFound:matched,replicaAccountsMissing:replicaAccounts.size-matched};
   }));
-  const depositRecords=(await Promise.all(sources.map(async source=>{const raw=await localMembershipSqlServerAsync(source.database,"SELECT ISNULL(LTRIM(RTRIM(CAST(m.AssignAccountNo AS varchar(100)))),''),LTRIM(RTRIM(ISNULL(m.FirstName,'')+' '+ISNULL(m.MiddleName,'')+' '+ISNULL(m.LastName,'')+' '+ISNULL(m.ExtensionName,''))),p.ApplyID,CAST(p.SDeposit AS decimal(19,4)),CONVERT(varchar(10),p.SDepositDate,23),ISNULL(CAST(p.SDepositOR AS varchar(100)),'') FROM (SELECT ApplyID,SDeposit,SDepositDate,SDepositOR FROM dbo.Payments WHERE SDeposit IS NOT NULL AND SDeposit<>0 GROUP BY ApplyID,SDeposit,SDepositDate,SDepositOR) p LEFT JOIN (SELECT ApplyID,MAX(AssignAccountNo) AssignAccountNo,MAX(FirstName) FirstName,MAX(MiddleName) MiddleName,MAX(LastName) LastName,MAX(ExtensionName) ExtensionName FROM dbo.MembershipDetails GROUP BY ApplyID) m ON m.ApplyID=p.ApplyID ORDER BY p.SDepositDate DESC,p.ApplyID DESC");return parse(raw,['accountNumber','memberName','applyId','amount','depositDate','orNumber']).map(row=>({...row,memberName:row.memberName.replace(/\s+/g,' ').trim(),applyId:Number(row.applyId),amount:Number.isFinite(Number(row.amount))?Number(row.amount):0,source:source.label,database:source.database}))}))).flat(),depositByAccount=new Map(),securityDepositTransactions=[];
+  const depositRecords=await membershipDepositRecords(sources),depositByAccount=new Map(),securityDepositTransactions=[];
   let securityDepositAmount=0,unassignedSecurityDepositPayments=0,unassignedSecurityDepositAmount=0;
   for(const deposit of depositRecords){
     const accountNumber=deposit.accountNumber.trim(),key=accountNumber.toUpperCase(),account=replicaAccounts.get(key);securityDepositAmount+=deposit.amount;
@@ -1565,29 +1569,47 @@ const server=http.createServer(async(req,res)=>{
     if(!validDate(dateFrom)||!validDate(dateTo)||dateFrom>dateTo||search.length>100)return json(res,400,{error:'Choose a valid date range and a search under 100 characters.'});
     try{return json(res,200,await membershipSecurityDepositReport(dateFrom,dateTo,search,exportAll))}catch(error){console.error('Membership Security Deposit report:',error.message);return json(res,503,{error:'Unable to load the Security Deposit report from the local Membership databases. Check the Membership connection and source schemas.'})}
   }
-  if(u.pathname==='/api/membership/deposit-analysis'&&req.method==='GET'){
+  if(['/api/billing/deposit-analysis','/api/membership/deposit-analysis'].includes(u.pathname)&&req.method==='GET'){
     const endMonth=u.searchParams.get('endMonth')||'',basis=u.searchParams.get('basis')||'erc-2026';
     if(!/^20[1-9]\d-(0[1-9]|1[0-2])$/.test(endMonth)||!['legacy','erc-2026'].includes(basis))
       return json(res,400,{error:'Choose a valid end month and deposit basis.'});
     try {
       const months=depositMonths(endMonth),statement=depositHistorySql(months);
-      const [verification,groups]=await Promise.all([
-        membershipAccountVerification(),
-        Promise.all(databases.map(async office=>matchDepositHistory(parse(await mysqlFromStdin(mysqlExe,[...mysqlArgs,office.database],statement,90000),
-          ['table','accountNumber','code','status','rateCode','months','kwhMonths','kwh','amountMonths','amount']
-        ),office.label)))
+      const offices=databases.map(office=>({...office}));
+      const [groups,deposits]=await Promise.all([
+        Promise.all(offices.map(async office=>{
+          const query=sql=>mysqlFromStdin(mysqlExe,[...mysqlArgs,office.database],sql,90000);
+          const accounts=matchDepositHistory(parse(await query(statement),
+            ['table','accountNumber','code','name','status','rateCode','disconnectionDate','months','kwhMonths','kwh','amountMonths','amount']
+          ),office.label);
+          const fallback=latestDepositBillSql(accounts,months[0]);
+          if(!fallback)return accounts;
+          return applyLatestDepositBills(accounts,parse(await query(fallback),
+            ['table','accountNumber','code','latestBill']));
+        })),
+        membershipDepositRecords(membershipReportDatabaseCandidates).catch(error=>{
+          console.error('Billing deposit payment comparison:',error.message);
+          return null;
+        })
       ]);
-      const byAccount=new Map();
-      for(const group of groups) for(const match of group){
-        const key=match.accountNumber.trim().toUpperCase();
-        if(!byAccount.has(key))byAccount.set(key,[]);
-        byAccount.get(key).push(match);
+      const accounts=groups.flat(),counts=new Map(),payments=new Map();
+      const accountKey=row=>row.accountNumber.trim().toUpperCase();
+      for(const account of accounts){
+        const key=accountKey(account);
+        counts.set(key,(counts.get(key)||0)+1);
       }
-      const rows=verification.rows.map(account=>depositAnalysisRow(account,byAccount.get(account.accountNumber.trim().toUpperCase())||[],basis));
-      return json(res,200,{basis,months,rows});
+      for(const deposit of deposits??[]){
+        const key=accountKey(deposit);
+        if(counts.get(key)===1)payments.set(key,(payments.get(key)||0)+deposit.amount);
+      }
+      const rows=accounts.map(account=>{
+        const key=accountKey(account);
+        return depositAnalysisRow(account,payments.get(key)??null,basis,counts.get(key)>1);
+      });
+      return json(res,200,{basis,months,offices:offices.map(office=>office.label),paymentsAvailable:deposits!==null,rows});
     } catch(error){
-      console.error('Membership deposit analysis:',error.message);
-      return json(res,503,{error:'Unable to read Membership and billing history. Check the configured database connections.'});
+      console.error('Billing deposit analysis:',error.message);
+      return json(res,503,{error:'Unable to read all four billing databases. Check the configured billing connections.'});
     }
   }
   if(u.pathname==='/api/membership/account-verification'&&req.method==='GET'){
@@ -1908,6 +1930,7 @@ const server=http.createServer(async(req,res)=>{
     if(u.pathname==='/membership-report.js')return staticFile(res,path.join(webDir,'membership-report.js'));
     if(u.pathname==='/membership-account-verification'||u.pathname==='/membership-account-verification.html')return staticFile(res,path.join(webDir,'membership-verification.html'));
     if(u.pathname==='/membership-verification.css')return staticFile(res,path.join(webDir,'membership-verification.css'));
+    if(u.pathname==='/billing-deposit-analysis')return staticFile(res,path.join(webDir,'billing-deposit-analysis.html'));
     if(u.pathname==='/membership-deposit-analysis.js')return staticFile(res,path.join(webDir,'membership-deposit-analysis.js'));
     if(u.pathname==='/membership-verification.js')return staticFile(res,path.join(webDir,'membership-verification.js'));
     if(u.pathname==='/lantern-global.css')return staticFile(res,path.join(webDir,'lantern-global.css'));

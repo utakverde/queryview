@@ -2,9 +2,6 @@ const $ = id => document.getElementById(id);
 const currency = new Intl.NumberFormat('en-PH', {style: 'currency', currency: 'PHP'});
 const decimal = new Intl.NumberFormat('en-PH', {maximumFractionDigits: 2});
 const pageSize = 50;
-const panel = $('deposit-analysis');
-$('deposit-analysis-link').addEventListener('click', () => { panel.open = true; });
-if (location.hash === '#deposit-analysis') panel.open = true;
 const endMonth = $('deposit-end');
 const dateParts = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit'
@@ -14,8 +11,15 @@ const month = Number(dateParts.find(part => part.type === 'month').value);
 endMonth.value = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
 
 let data, page = 0, filtered = [];
+const officeFilter = $('deposit-office-filter');
+const typeFilter = $('deposit-type-filter');
+const sources = {
+  master: {type: 'non-bapa', label: 'Non-BAPA (Regular)'},
+  master_bm: {type: 'bapa-mother', label: 'BAPA mother meter'},
+  master_bi: {type: 'bapa-individual', label: 'BAPA individual'}
+};
 const cells = (row, display) => [
-  row.accountNumber, row.memberName, row.office, row.status, row.rateCode,
+  row.accountNumber, row.memberName, row.office, sources[row.source]?.label ?? row.source, row.status, row.disconnectionDate, row.rateCode,
   row.kwhMonths, display && row.averageKwh !== null ? decimal.format(row.averageKwh) : row.averageKwh,
   row.billMonths,
   ...[row.averageBill, row.recordedDeposit, row.target].map(value =>
@@ -41,8 +45,12 @@ function render() {
 function filterRows() {
   const status = $('deposit-status-filter').value;
   const search = $('deposit-search').value.trim().toUpperCase();
+  const type = typeFilter.value;
   filtered = (data?.rows ?? []).filter(row =>
     (!status || row.status === status) &&
+    (!type || sources[row.source]?.type === type ||
+      (type === 'bapa' && sources[row.source]?.type.startsWith('bapa-'))) &&
+    (!officeFilter.value || row.office === officeFilter.value) &&
     [row.accountNumber, row.memberName].some(value => value.toUpperCase().includes(search)));
   page = 0;
   render();
@@ -65,12 +73,16 @@ form.addEventListener('submit', async event => {
   filterRows();
   result.textContent = 'Loading billing history…';
   try {
-    const response = await fetch(`/api/membership/deposit-analysis?${params}`);
+    const response = await fetch(`/api/billing/deposit-analysis?${params}`);
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error);
     data = payload;
+    const office = officeFilter.value;
+    officeFilter.replaceChildren(new Option('All offices', ''), ...data.offices.map(label => new Option(label, label)));
+    if (data.offices.includes(office)) officeFilter.value = office;
     const label = basis.selectedOptions[0].textContent.trim();
-    result.textContent = `${label} · ${data.months[0]} through ${data.months.at(-1)} · ${data.rows.length.toLocaleString()} Membership accounts`;
+    result.textContent = `${label} · ${data.months[0]} through ${data.months.at(-1)} · ${data.rows.length.toLocaleString()} billing accounts`;
+    if (!data.paymentsAvailable) result.textContent += ' · Recorded Membership payments are unavailable.';
     filterRows();
   } catch (error) {
     result.textContent = error.message;
@@ -79,6 +91,8 @@ form.addEventListener('submit', async event => {
   }
 });
 
+officeFilter.addEventListener('change', filterRows);
+typeFilter.addEventListener('change', filterRows);
 $('deposit-status-filter').addEventListener('change', filterRows);
 $('deposit-search').addEventListener('input', filterRows);
 $('deposit-prev').addEventListener('click', () => { page--; render(); });
@@ -89,7 +103,7 @@ $('deposit-export').addEventListener('click', () => {
     if (typeof value === 'string' && /^[\s]*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
     return '"' + text.replaceAll('"', '""') + '"';
   };
-  const headers = ['Basis', 'From', 'Through', 'Account', 'Consumer', 'Office', 'Connection', 'Rate',
+  const headers = ['Basis', 'From', 'Through', 'Account', 'Consumer', 'Office', 'Account type', 'Connection', 'Disconnection date', 'Rate',
     'Usable kWh months', 'Average kWh', 'Usable bill months', 'Average bill (PHP)',
     'Recorded deposit payments (PHP)', 'Deposit reference (PHP)', 'Variance vs recorded (%)', 'Review'];
   const rows = filtered.map(row => [data.basis, data.months[0], data.months.at(-1), ...cells(row, false)]);
@@ -97,7 +111,7 @@ $('deposit-export').addEventListener('click', () => {
     row.map(escapeCsv).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `membership-deposits-${data.basis}-${data.months.at(-1)}.csv`;
+  link.download = `billing-deposits-${data.basis}-${data.months.at(-1)}.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 });
