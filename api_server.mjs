@@ -1,3 +1,4 @@
+import { depositMonths, depositHistorySql, matchDepositHistory, depositAnalysisRow } from './membership_deposit_analysis.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { bapaReport } from './bapa_reports.mjs';
 import { validateWorkspaceQueries, parseWorkspaceOutput } from './mysql_workspace.mjs';
@@ -1564,6 +1565,31 @@ const server=http.createServer(async(req,res)=>{
     if(!validDate(dateFrom)||!validDate(dateTo)||dateFrom>dateTo||search.length>100)return json(res,400,{error:'Choose a valid date range and a search under 100 characters.'});
     try{return json(res,200,await membershipSecurityDepositReport(dateFrom,dateTo,search,exportAll))}catch(error){console.error('Membership Security Deposit report:',error.message);return json(res,503,{error:'Unable to load the Security Deposit report from the local Membership databases. Check the Membership connection and source schemas.'})}
   }
+  if(u.pathname==='/api/membership/deposit-analysis'&&req.method==='GET'){
+    const endMonth=u.searchParams.get('endMonth')||'',basis=u.searchParams.get('basis')||'erc-2026';
+    if(!/^20[1-9]\d-(0[1-9]|1[0-2])$/.test(endMonth)||!['legacy','erc-2026'].includes(basis))
+      return json(res,400,{error:'Choose a valid end month and deposit basis.'});
+    try {
+      const months=depositMonths(endMonth),statement=depositHistorySql(months);
+      const [verification,groups]=await Promise.all([
+        membershipAccountVerification(),
+        Promise.all(databases.map(async office=>matchDepositHistory(parse(await mysqlFromStdin(mysqlExe,[...mysqlArgs,office.database],statement,90000),
+          ['table','accountNumber','code','status','rateCode','months','kwhMonths','kwh','amountMonths','amount']
+        ),office.label)))
+      ]);
+      const byAccount=new Map();
+      for(const group of groups) for(const match of group){
+        const key=match.accountNumber.trim().toUpperCase();
+        if(!byAccount.has(key))byAccount.set(key,[]);
+        byAccount.get(key).push(match);
+      }
+      const rows=verification.rows.map(account=>depositAnalysisRow(account,byAccount.get(account.accountNumber.trim().toUpperCase())||[],basis));
+      return json(res,200,{basis,months,rows});
+    } catch(error){
+      console.error('Membership deposit analysis:',error.message);
+      return json(res,503,{error:'Unable to read Membership and billing history. Check the configured database connections.'});
+    }
+  }
   if(u.pathname==='/api/membership/account-verification'&&req.method==='GET'){
     try{return json(res,200,await membershipAccountVerification(u.searchParams.get('refresh')==='1'))}catch(error){console.error('Membership account verification:',error.message);return json(res,503,{error:'Unable to compare local Membership account numbers with the configured billing databases.'})}
   }
@@ -1882,6 +1908,7 @@ const server=http.createServer(async(req,res)=>{
     if(u.pathname==='/membership-report.js')return staticFile(res,path.join(webDir,'membership-report.js'));
     if(u.pathname==='/membership-account-verification'||u.pathname==='/membership-account-verification.html')return staticFile(res,path.join(webDir,'membership-verification.html'));
     if(u.pathname==='/membership-verification.css')return staticFile(res,path.join(webDir,'membership-verification.css'));
+    if(u.pathname==='/membership-deposit-analysis.js')return staticFile(res,path.join(webDir,'membership-deposit-analysis.js'));
     if(u.pathname==='/membership-verification.js')return staticFile(res,path.join(webDir,'membership-verification.js'));
     if(u.pathname==='/lantern-global.css')return staticFile(res,path.join(webDir,'lantern-global.css'));
     if(u.pathname==='/compromise-lantern.css')return staticFile(res,path.join(webDir,'compromise-lantern.css'));
