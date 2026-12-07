@@ -7,6 +7,18 @@ if(unpaidOnly){
   $('#kwh-heading').textContent='Unpaid Bills by kWh';
   $('#kwh-description').textContent='Find positive-amount bills without a paid flag for regular and BAPA individual accounts across the four billing offices. Choose bill months and a billed kWh value or range.';
   $('#kwh-amount-heading').hidden=false;
+  $('#kwh-office-wrap').hidden=false;
+  $('#kwh-account-type-wrap').hidden=false;
+  const loadOffices=async()=>{
+    const response=await fetch('/api/catalog');
+    if(!response.ok)throw new Error('Unable to load billing offices.');
+    const {databases}=await response.json();
+    $('#kwh-office').append(...databases.map(({database,label})=>new Option(label,database)));
+  };
+  loadOffices().catch(error=>{
+    $('#kwh-error').textContent=error.message;
+    $('#kwh-error').hidden=false;
+  });
 }
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const monthLabel=value=>new Date(2000+Number(value.slice(2)),Number(value.slice(0,2))-1).toLocaleDateString('en-PH',{month:'long',year:'numeric'});
@@ -19,6 +31,10 @@ function render(data){$('#kwh-metrics').innerHTML=[['Matching consumer bills',in
     preview.textContent=`Showing ${integer.format(data.rows.length)} of ${integer.format(data.totals.consumers)} matching bills. Excel includes all matches.`;
   }
 }
-async function run(){const error=$('#kwh-error'),button=$('#run-kwh'),months=[...$('#kwh-months').selectedOptions].map(option=>option.value),value=Number($('#kwh-value').value),max=Number($('#kwh-max').value),op=$('#kwh-operator').value;error.hidden=true;exportLink.hidden=true;if(!months.length){error.textContent='Select at least one bill month.';error.hidden=false;return}if(!$('#kwh-value').value.trim()||!Number.isFinite(value)||value<0||(op==='between'&&(!$('#kwh-max').value.trim()||!Number.isFinite(max)||max<value))){error.textContent='Enter a valid kWh value or range.';error.hidden=false;return}button.disabled=true;button.textContent='Querying...';try{const params=new URLSearchParams({billMonths:months.join(','),kwh:value});if(op==='between')params.set('kwhMax',max);params.set('operator',op);if(unpaidOnly)params.set('unpaid','1');const response=await fetch(`/api/kwh-consumers?${params}`),data=await response.json();if(!response.ok)throw new Error(data.error||'Unable to query consumers');render(data);if(unpaidOnly&&data.totals.consumers){exportLink.href=`/api/kwh-consumers-export?${params}`;exportLink.hidden=false}}catch(cause){error.textContent=cause.message;error.hidden=false}finally{button.disabled=false;button.textContent='Query consumers'}}
+async function run(){const error=$('#kwh-error'),button=$('#run-kwh'),months=[...$('#kwh-months').selectedOptions].map(option=>option.value),value=Number($('#kwh-value').value),max=Number($('#kwh-max').value),op=$('#kwh-operator').value;error.hidden=true;exportLink.hidden=true;if(!months.length){error.textContent='Select at least one bill month.';error.hidden=false;return}if(!$('#kwh-value').value.trim()||!Number.isFinite(value)||value<0||(op==='between'&&(!$('#kwh-max').value.trim()||!Number.isFinite(max)||max<value))){error.textContent='Enter a valid kWh value or range.';error.hidden=false;return}button.disabled=true;button.textContent='Querying...';try{const params=new URLSearchParams({billMonths:months.join(','),kwh:value});if(op==='between')params.set('kwhMax',max);params.set('operator',op);if(unpaidOnly){
+  params.set('unpaid','1');
+  params.set('office',$('#kwh-office').value);
+  params.set('accountType',$('#kwh-account-type').value);
+}const response=await fetch(`/api/kwh-consumers?${params}`),data=await response.json();if(!response.ok)throw new Error(data.error||'Unable to query consumers');render(data);if(unpaidOnly&&data.totals.consumers){exportLink.href=`/api/kwh-consumers-export?${params}`;exportLink.hidden=false}}catch(cause){error.textContent=cause.message;error.hidden=false}finally{button.disabled=false;button.textContent='Query consumers'}}
 $('#run-kwh').addEventListener('click',run);
 try{const response=await fetch('/api/bill-months'),data=await response.json();if(!response.ok)throw new Error(data.error||'Unable to load bill months');$('#kwh-months').innerHTML=data.months.map(value=>`<option value="${esc(value)}">${monthLabel(value)}</option>`).join('');[...$('#kwh-months').options].slice(0,3).forEach(option=>option.selected=true)}catch(error){$('#kwh-error').textContent=error.message;$('#kwh-error').hidden=false}

@@ -706,13 +706,27 @@ async function queryKwhConsumers(billMonths,condition,{includeAllDetails=false,d
   const monthSql=billMonths.map(month=>`'${month}'`).join(',');
   const kwhWhere=`KilowattHour ${condition.operator==='between'?'BETWEEN':condition.sqlOperator} ${condition.value}${condition.operator==='between'?` AND ${condition.max}`:''}`;
   const unpaidWhere=condition.unpaidOnly?" AND UPPER(TRIM(COALESCE(flag_paid,'')))<>'Y' AND TotalBill>0":"";
-  const groups=await Promise.all(databases.map(async({database,label})=>{
-    const regular=`SELECT 'Non-BAPA' consumerType,BillMonth,COALESCE(NULLIF(TRIM(Area),''),'UNKNOWN') area,KilowattHour,TotalBill FROM billhistory WHERE BillMonth IN (${monthSql}) AND ${kwhWhere}${unpaidWhere} AND COALESCE(RateCode,'')<>'B'`;
-    const bapa=`SELECT 'BAPA' consumerType,BillMonth,COALESCE(NULLIF(TRIM(Area),''),'UNKNOWN') area,KilowattHour,TotalBill FROM billhistory_bi WHERE BillMonth IN (${monthSql}) AND ${kwhWhere}${unpaidWhere} AND COALESCE(RateCode,'')='B'`;
-    const summarySql=`SELECT 'group',BillMonth,'${escapeSql(label)}',KilowattHour,COUNT(*),COALESCE(SUM(TotalBill),0),'','','' FROM (${regular} UNION ALL ${bapa}) c GROUP BY BillMonth,KilowattHour UNION ALL SELECT 'area',BillMonth,'${escapeSql(label)}',Area,consumerType,COUNT(*),COALESCE(SUM(KilowattHour),0),COALESCE(SUM(TotalBill),0),'' FROM (${regular} UNION ALL ${bapa}) c GROUP BY BillMonth,Area,consumerType`;
-    const summary=detailsOnly?[]:parse(await sqlAsync(database,summarySql),['kind','billMonth','database','groupKey','value1','value2','value3','value4','unused']);
-    const detailClause=includeAllDetails?` LIMIT ${detailLimit} OFFSET ${detailOffset}`:` LIMIT 126`;
-    const rows=detailsOnly||includeAllDetails?parse(await sqlAsync(database,`SELECT source,BillMonth,COALESCE(NULLIF(TRIM(Area),''),'UNKNOWN'),Book,AccountNumber,Name,Address,KilowattHour,TotalBill FROM (SELECT 'Non-BAPA' source,Entry,BillMonth,Area,Book,AccountNumber,Name,Address,KilowattHour,TotalBill FROM billhistory WHERE BillMonth IN (${monthSql}) AND ${kwhWhere}${unpaidWhere} AND COALESCE(RateCode,'')<>'B' UNION ALL SELECT 'BAPA' source,Entry,BillMonth,Area,Book,AccountNumber,Name,Address,KilowattHour,TotalBill FROM billhistory_bi WHERE BillMonth IN (${monthSql}) AND ${kwhWhere}${unpaidWhere} AND COALESCE(RateCode,'')='B') consumers ORDER BY BillMonth,Area,Book,AccountNumber,source,Entry${detailClause}`),['source','billMonth','area','book','accountNumber','name','address','kwh','totalBill']).map(row=>({...row,database:label,kwh:Number(row.kwh),totalBill:Number(row.totalBill)})):parse(await sqlAsync(database,`SELECT source,BillMonth,COALESCE(NULLIF(TRIM(Area),''),'UNKNOWN'),Book,AccountNumber,Name,Address,KilowattHour,TotalBill FROM (SELECT 'Non-BAPA' source,Entry,BillMonth,Area,Book,AccountNumber,Name,Address,KilowattHour,TotalBill FROM billhistory WHERE BillMonth IN (${monthSql}) AND ${kwhWhere}${unpaidWhere} AND COALESCE(RateCode,'')<>'B' UNION ALL SELECT 'BAPA' source,Entry,BillMonth,Area,Book,AccountNumber,Name,Address,KilowattHour,TotalBill FROM billhistory_bi WHERE BillMonth IN (${monthSql}) AND ${kwhWhere}${unpaidWhere} AND COALESCE(RateCode,'')='B') consumers ORDER BY BillMonth,Area,Book,AccountNumber,source,Entry LIMIT 126`),['source','billMonth','area','book','accountNumber','name','address','kwh','totalBill']).map(row=>({...row,database:label,kwh:Number(row.kwh),totalBill:Number(row.totalBill)}));
+  const offices=condition.office&&condition.office!=='all'
+    ? databases.filter(item=>item.database===condition.office) : databases;
+  const sources=[
+    {type:'non-bapa',label:'Non-BAPA',table:'billhistory',rate:"<>'B'"},
+    {type:'bapa',label:'BAPA',table:'billhistory_bi',rate:"='B'"}
+  ].filter(source=>!condition.accountType||condition.accountType==='all'||source.type===condition.accountType);
+  const union=columns=>sources.map(({label,table,rate})=>
+    `SELECT '${label}' consumerType,${columns} FROM ${table}
+      WHERE BillMonth IN (${monthSql}) AND ${kwhWhere}${unpaidWhere} AND COALESCE(RateCode,'')${rate}`
+  ).join(' UNION ALL ');
+  const grouped=union("BillMonth,COALESCE(NULLIF(TRIM(Area),''),'UNKNOWN') Area,KilowattHour,TotalBill");
+  const details=union('Entry,BillMonth,Area,Book,AccountNumber,Name,Address,KilowattHour,TotalBill');
+  const groups=await Promise.all(offices.map(async({database,label})=>{
+    const summarySql=`SELECT 'group',BillMonth,KilowattHour,COUNT(*),COALESCE(SUM(TotalBill),0),'','' FROM (${grouped}) c GROUP BY BillMonth,KilowattHour
+      UNION ALL SELECT 'area',BillMonth,Area,consumerType,COUNT(*),COALESCE(SUM(KilowattHour),0),COALESCE(SUM(TotalBill),0) FROM (${grouped}) c GROUP BY BillMonth,Area,consumerType`;
+    const summary=detailsOnly?[]:parse(await sqlAsync(database,summarySql),['kind','billMonth','groupKey','value1','value2','value3','value4']);
+    const detailClause=includeAllDetails?` LIMIT ${detailLimit} OFFSET ${detailOffset}`:' LIMIT 126';
+    const detailSql=`SELECT consumerType,BillMonth,COALESCE(NULLIF(TRIM(Area),''),'UNKNOWN'),Book,AccountNumber,Name,Address,KilowattHour,TotalBill
+      FROM (${details}) consumers ORDER BY BillMonth,Area,Book,AccountNumber,consumerType,Entry${detailClause}`;
+    const rows=parse(await sqlAsync(database,detailSql),['source','billMonth','area','book','accountNumber','name','address','kwh','totalBill'])
+      .map(row=>({...row,database:label,kwh:Number(row.kwh),totalBill:Number(row.totalBill)}));
     const byGroup=summary.filter(row=>row.kind==='group').map(row=>({database:label,billMonth:row.billMonth,kwh:Number(row.groupKey),consumers:Number(row.value1),totalBill:Number(row.value2)}));
     const byArea=summary.filter(row=>row.kind==='area').map(row=>({database:label,billMonth:row.billMonth,area:row.groupKey,consumerType:row.value1,consumers:Number(row.value2),kwh:Number(row.value3),totalBill:Number(row.value4)}));
     return{byGroup,byArea,rows,detailsMore:includeAllDetails&&rows.length===detailLimit,detailsTruncated:!includeAllDetails&&rows.length===126};
@@ -1792,14 +1806,18 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==="GET"&&u.pathname==="/api/bill-months")return json(res,200,await getMonthCatalog(u.searchParams.get("refresh")==="1"));
     if(req.method==='GET'&&u.pathname==='/api/kwh-consumers-export'){
+      const office=u.searchParams.get('office')??'all',accountType=u.searchParams.get('accountType')??'all';
+      if((office!=='all'&&!allowed.has(office))||!['all','bapa','non-bapa'].includes(accountType))return json(res,400,{error:'Choose a valid office and account type.'});
       const billMonths=[...new Set((u.searchParams.get('billMonths')??'').split(',').filter(Boolean))],kwhText=u.searchParams.get('kwh')??'',maxText=u.searchParams.get('kwhMax')??'',operator=u.searchParams.get('operator')??'eq',operators={eq:'=',gte:'>=',gt:'>',lte:'<=',lt:'<',ne:'<>'};
       if(!billMonths.length||billMonths.length>48||billMonths.some(month=>!/^(0[1-9]|1[0-2])\d{2}$/.test(month))||!/^\d{1,7}(\.\d{1,4})?$/.test(kwhText)||!['eq','gte','gt','lte','lt','ne','between'].includes(operator)||(operator==='between'&&(!/^\d{1,7}(\.\d{1,4})?$/.test(maxText)||Number(maxText)<Number(kwhText))))return json(res,400,{error:'Choose valid bill months and a valid kWh comparison.'});
-      return await streamKwhExcel(res,billMonths,{unpaidOnly:u.searchParams.get('unpaid')==='1',operator,sqlOperator:operators[operator],value:Number(kwhText),max:operator==='between'?Number(maxText):undefined});
+      return await streamKwhExcel(res,billMonths,{office,accountType,unpaidOnly:u.searchParams.get('unpaid')==='1',operator,sqlOperator:operators[operator],value:Number(kwhText),max:operator==='between'?Number(maxText):undefined});
     }
     if(req.method==='GET'&&u.pathname==='/api/kwh-consumers'){
+      const office=u.searchParams.get('office')??'all',accountType=u.searchParams.get('accountType')??'all';
+      if((office!=='all'&&!allowed.has(office))||!['all','bapa','non-bapa'].includes(accountType))return json(res,400,{error:'Choose a valid office and account type.'});
       const billMonths=[...new Set((u.searchParams.get('billMonths')??'').split(',').filter(Boolean))],kwhText=u.searchParams.get('kwh')??'',maxText=u.searchParams.get('kwhMax')??'',operator=u.searchParams.get('operator')??'eq',operators={eq:'=',gte:'>=',gt:'>',lte:'<=',lt:'<',ne:'<>'},detailOffset=Number(u.searchParams.get('detailOffset')??0),detailLimit=Number(u.searchParams.get('detailLimit')??500),detailsOnly=u.searchParams.get('detailsOnly')==='1';
       if(!billMonths.length||billMonths.length>48||billMonths.some(month=>!/^(0[1-9]|1[0-2])\d{2}$/.test(month))||!/^\d{1,7}(\.\d{1,4})?$/.test(kwhText)||!['eq','gte','gt','lte','lt','ne','between'].includes(operator)||(operator==='between'&&(!/^\d{1,7}(\.\d{1,4})?$/.test(maxText)||Number(maxText)<Number(kwhText)))||!Number.isInteger(detailOffset)||detailOffset<0||detailOffset>5000000||!Number.isInteger(detailLimit)||detailLimit<1||detailLimit>1000)return json(res,400,{error:'Choose valid bill months and a valid kWh comparison.'});
-      return json(res,200,await queryKwhConsumers(billMonths,{unpaidOnly:u.searchParams.get('unpaid')==='1',operator,sqlOperator:operators[operator],value:Number(kwhText),max:operator==='between'?Number(maxText):undefined},{includeAllDetails:u.searchParams.get('includeDetails')==='1'||detailsOnly,detailsOnly,detailOffset,detailLimit}));
+      return json(res,200,await queryKwhConsumers(billMonths,{office,accountType,unpaidOnly:u.searchParams.get('unpaid')==='1',operator,sqlOperator:operators[operator],value:Number(kwhText),max:operator==='between'?Number(maxText):undefined},{includeAllDetails:u.searchParams.get('includeDetails')==='1'||detailsOnly,detailsOnly,detailOffset,detailLimit}));
     }
     if(req.method==='GET'&&u.pathname==='/api/ecpay/unpaid'){
       const database=u.searchParams.get('database')??databases[0]?.database,connStatus=u.searchParams.get('connStatus')??'all',billMonths=[...new Set(u.searchParams.getAll('billMonth').flatMap(value=>value.split(',')).filter(Boolean))],surchargeBillMonth=u.searchParams.get('surchargeBillMonth')??'';if(!database||(database!=='all'&&!allowed.has(database))||!['all','A','D'].includes(connStatus)||billMonths.length<1||billMonths.length>24||billMonths.some(month=>!/^(0[1-9]|1[0-2])\d{2}$/.test(month))||(surchargeBillMonth&&!/^(0[1-9]|1[0-2])\d{2}$/.test(surchargeBillMonth)))return json(res,400,{error:'Select a valid ECPay office, 1 to 24 bill months, surcharge month, and connection status.'});return json(res,200,await ecpayUnpaid(database,connStatus,billMonths,surchargeBillMonth,u.searchParams.get('refresh')==='1'));
