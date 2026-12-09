@@ -601,7 +601,12 @@ function membershipPostingHistory(){
   return{batches:batches.map(batch=>{let details;try{details=JSON.parse(batch.details)}catch{details=[]}const results=Array.isArray(details)?details:details.results??[];return{batchId:batch.batch_id,postedAt:batch.posted_at,database:batch.database_name,datePaid:batch.payment_date,orNumber:batch.or_number,itemCount:batch.item_count,totalAmount:batch.amount,billingUser:Array.isArray(details)?null:details.billingUser??null,postedCount:results.filter(row=>row.status==='posted').length,skippedCount:results.filter(row=>row.status==='skipped').length,failedCount:results.filter(row=>row.status==='failed').length}})};
 }
 
-async function buildAgingReport(database,referenceMonth,area,rateCode,bracketType){
+const bapaAgingRates={bapa:'B','bapa-streetlight':'S','bapa-public-building':'P'};
+function agingCacheKey(database,referenceMonth,area,rateCode,bracketType,reportType){
+  const key=`${database}|${referenceMonth}|${area}|${rateCode}|${bracketType}`;
+  return reportType==='consumer'?key:`${reportType}|${key}`;
+}
+async function buildAgingReport(database,referenceMonth,area,rateCode,bracketType,reportType){
   const databaseInfo=databases.find((item)=>item.database===database);
   const referenceYear=2000+Number(referenceMonth.slice(2)),referenceMonthIndex=Number(referenceMonth.slice(0,2))-1;
   const cutoffDate=new Date(Date.UTC(referenceYear,referenceMonthIndex+1,0)),cutoffString=cutoffDate.toISOString().slice(0,10);
@@ -618,20 +623,54 @@ async function buildAgingReport(database,referenceMonth,area,rateCode,bracketTyp
   const bucketSelect=bucketDefinitions.map(([, ,predicate],index)=>`COALESCE(SUM(IF(BillMonth IN (${monthSql(predicate)}),TotalBill,0)),0) bucket_${index}`).join(',');
   const tableQuery=(table)=>`SELECT AccountNumber,COALESCE(NULLIF(TRIM(Name),''),'UNNAMED') consumer_name,COALESCE(NULLIF(TRIM(RateCode),''),'UNKNOWN') rate_code,COALESCE(NULLIF(TRIM(Area),''),'UNKNOWN') area,COALESCE(NULLIF(TRIM(Book),''),'UNKNOWN') book,COUNT(entry) bills,${bucketSelect} FROM ${table} WHERE ${filters.join(' AND ')} GROUP BY AccountNumber,Name,RateCode,Area,Book`;
   const bucketSums=bucketDefinitions.map((_,index)=>`SUM(bucket_${index})`).join(',');
-  const statement=`SELECT AccountNumber,consumer_name,rate_code,area,book,SUM(bills),${bucketSums} FROM (${tableQuery('billhistory')} UNION ALL ${tableQuery('billhistory_bm')}) x GROUP BY AccountNumber,consumer_name,rate_code,area,book ORDER BY area,book,consumer_name,AccountNumber`;
+  const isBapa=reportType!=='consumer';
+  const sources=isBapa?tableQuery('billhistory_bm'):`${tableQuery('billhistory')} UNION ALL ${tableQuery('billhistory_bm')}`;
+  const statement=`SELECT AccountNumber,consumer_name,rate_code,area,book,SUM(bills),${bucketSums} FROM (${sources}) x GROUP BY AccountNumber,consumer_name,rate_code,area,book ORDER BY area,book,consumer_name,AccountNumber`;
   const bucketKeys=bucketDefinitions.map(([key])=>key),keys=['accountNumber','name','rateCode','area','book','bills',...bucketKeys];
-  const rows=parse(await sqlAsync(database,statement),keys).map((row)=>{num(row,keys.slice(5));row.total=bucketKeys.reduce((sum,key)=>sum+row[key],0);return row}).filter((row)=>Math.abs(row.total)>.004);
-  const total=(key)=>rows.reduce((sum,row)=>sum+row[key],0);
-  const byArea=[...rows.reduce((map,row)=>{const item=map.get(row.area)??{area:row.area,areaName:areaNames[row.area]??'Unknown area',accounts:0,bills:0,...Object.fromEntries(bucketKeys.map(key=>[key,0])),total:0};item.accounts++;item.bills+=row.bills;bucketKeys.forEach((key)=>item[key]+=row[key]);item.total+=row.total;map.set(row.area,item);return map},new Map()).values()].sort((a,b)=>b.total-a.total);
-  const totals={accounts:rows.length,bills:rows.reduce((sum,row)=>sum+row.bills,0),...Object.fromEntries(bucketKeys.map((key)=>[key,total(key)]))};
-  totals.total=bucketKeys.reduce((sum,key)=>sum+totals[key],0);
-  const payload={generatedAt:new Date().toISOString(),database,label:databaseInfo?.label??database,referenceMonth,referenceDate:`20${referenceMonth.slice(2)}-${referenceMonth.slice(0,2)}-01`,area,rateCode,bracketType,bucketDefinitions:bucketDefinitions.map(([key,label])=>[key,label]),rows,byArea,totals};
-  const key=`${database}|${referenceMonth}|${area}|${rateCode}|${bracketType}`;agingCache.set(key,payload);writePortableCache(`aging:${key}`,'aging-report',payload);return{...payload,cached:false,storage:'sqlite'};
+  const selected=database==='all'?databases:[databaseInfo];
+  const groups=await Promise.all(selected.map(async office=>{
+    const rows=parse(await sqlAsync(office.database,statement),keys).map(row=>{
+      num(row,keys.slice(5));
+      return {...row,office:office.label,total:bucketKeys.reduce((sum,key)=>sum+row[key],0)};
+    }).filter(row=>Math.abs(row.total)>.004);
+    const accountsByRoute=new Map();
+    if(reportType==='bapa'&&rows.length){
+      const areaFilter=area==='all'?'':` WHERE Area='${area}'`;
+      const counts=await sqlAsync(office.database,`SELECT Area,Book,COUNT(DISTINCT Code) FROM master_bi${areaFilter} GROUP BY Area,Book`);
+      for(const row of parse(counts,['area','book','consumers']))accountsByRoute.set(JSON.stringify([row.area.trim(),row.book.trim()]),Number(row.consumers));
+    }
+    return {rows,accountsByRoute};
+  }));
+  const rows=groups.flatMap(group=>group.rows);
+  const moneyFields=[...bucketKeys,'total'];
+  const emptyTotals=()=>({accounts:0,bills:0,consumers:0,...Object.fromEntries(moneyFields.map(key=>[key,0]))});
+  const byAreaMap=new Map(),totals=emptyTotals();
+  for(const {rows:officeRows,accountsByRoute} of groups){
+    const countedRoutes=new Set();
+    for(const row of officeRows){
+      const item=byAreaMap.get(row.area)??{area:row.area,areaName:areaNames[row.area]??'Unknown area',...emptyTotals()};
+      const route=JSON.stringify([row.area,row.book]);
+      const consumers=countedRoutes.has(route)?0:accountsByRoute.get(route)??0;
+      countedRoutes.add(route);
+      for(const summary of [item,totals]){
+        summary.accounts++;
+        summary.bills+=row.bills;
+        summary.consumers+=consumers;
+        for(const key of moneyFields)summary[key]+=row[key];
+      }
+      byAreaMap.set(row.area,item);
+    }
+  }
+  const byArea=[...byAreaMap.values()].sort(isBapa?(a,b)=>a.area.localeCompare(b.area):(a,b)=>b.total-a.total);
+  const payload={generatedAt:new Date().toISOString(),database,label:databaseInfo?.label??'All offices',referenceMonth,referenceDate:isBapa?cutoffString:`20${referenceMonth.slice(2)}-${referenceMonth.slice(0,2)}-01`,area,rateCode,bracketType,reportType,bucketDefinitions:bucketDefinitions.map(([key,label])=>[key,label]),rows,byArea,totals};
+  const key=agingCacheKey(database,referenceMonth,area,rateCode,bracketType,reportType);
+  agingCache.set(key,payload);writePortableCache(`aging:${key}`,'aging-report',payload);
+  return {...payload,cached:false,storage:'sqlite'};
 }
-async function agingReport(database,referenceMonth,area,rateCode,bracketType,forceRefresh=false){
-  const key=`${database}|${referenceMonth}|${area}|${rateCode}|${bracketType}`;
+async function agingReport(database,referenceMonth,area,rateCode,bracketType,reportType,forceRefresh=false){
+  const key=agingCacheKey(database,referenceMonth,area,rateCode,bracketType,reportType);
   if(!forceRefresh){const cached=agingCache.get(key)??readPortableCache(`aging:${key}`);if(cached){agingCache.set(key,cached);return{...cached,cached:true,storage:'sqlite'}}}
-  return buildAgingReport(database,referenceMonth,area,rateCode,bracketType);
+  return buildAgingReport(database,referenceMonth,area,rateCode,bracketType,reportType);
 }
 
 async function specialAccountNumberReport(){
@@ -1278,7 +1317,7 @@ async function staticFile(res,file){
     const extension=path.extname(file),type={'.html':'text/html','.css':'text/css','.js':'text/javascript'}[extension]??'application/octet-stream';
     if(extension==='.html'){
       let content=await fs.readFile(file,'utf8');
-      const mainNav='<nav aria-label="Main reports"><details class="collection-menu"><summary>Reports</summary><div class="collection-menu-items"><a href="/">Tables</a><a href="/visual-report">Graphs</a></div></details><details class="collection-menu"><summary>Billing</summary><div class="collection-menu-items"><details class="collection-menu-submenu"><summary>Collection</summary><div class="collection-menu-items"><a href="/cash-flow">Cash Flow</a><a href="/collection-monitoring">Collection Monitoring</a><a href="/collection-components">Collection Components</a><a href="/collector-report">Collector Report</a><a href="/lifeline-collection">Lifeline Collection</a><a href="/non-power-bill-collection">Non-Power Bill Collection</a><a href="/lifeline-report">Lifeline</a><a href="/delinquent-report">Delinquent Consumers</a><a href="/unpaid-by-kwh">Unpaid Bills by kWh</a></div></details><details class="collection-menu-submenu"><summary>CNPL</summary><div class="collection-menu-items"><a href="/cnpl-accounts">Account List</a><a href="/cnpl-collection-monitoring">Collection Monitoring</a></div></details><details class="collection-menu-submenu"><summary>Sales</summary><div class="collection-menu-items"><a href="/monthly-sales-report">Monthly SR</a><a href="/overall-sales">Overall Sales Report</a><a href="/sales-by-area">Sales by Area</a><a href="/ninja-vat">Ninja VAT</a><a href="/accounting-report">Accounting Account Codes</a><a href="/accounting-by-municipality">RateCode by Municipality</a><a href="/sales-register">Sales Register</a><a href="/sales-register-recap">Sales Register Recap</a></div></details><details class="collection-menu-submenu"><summary>Billing System</summary><div class="collection-menu-items"><a href="/bills-inquiry">Bills Inquiry</a><a href="/billing-deposit-analysis">Consumption and Bill Deposits</a><details class="collection-menu-submenu"><summary>Regular</summary><div class="collection-menu-items"><a href="/?report=billing-summary">Billing Summary</a></div></details><details class="collection-menu-submenu"><summary>Net Metering</summary><div class="collection-menu-items"><a href="/netmetering#entry">Manual Post</a><a href="/netmetering#teller">Teller</a><a href="/netmetering#new-consumer">New Consumer</a><a href="/netmetering#reading-schedule">Reading Schedule</a><details class="collection-menu-submenu"><summary>Rates</summary><div class="collection-menu-items" id="netmetering-rate-menu"><a href="/netmetering#rates" id="rates-open">Edit Rates</a><a href="/netmetering#bill-list">All available months</a></div></details><a href="/netmetering#payment-posting">Post Payment</a></div></details><details class="collection-menu-submenu"><summary>BAPA</summary><div class="collection-menu-items"><a href="/itdata#bapa-reports">BAPA Reports</a></div></details></div></details><details class="collection-menu-submenu"><summary>Disco Analysis</summary><div class="collection-menu-items"><a href="/disco-analysis">Disconnection Analysis</a></div></details><details class="collection-menu-submenu"><summary>Route Analysis</summary><div class="collection-menu-items"><a href="/route-reading">Route Monitoring Reading</a><a href="/route-unpaid">Route Monitoring for Unpaid</a></div></details></div></details><details class="collection-menu"><summary>Cashiering</summary><div class="collection-menu-items"><a href="/compromise-agreement-monitoring">Compromise Agreements</a><a href="/receipts">Receipts</a><a href="/compromise-agreement-monitoring#teller">Teller</a></div></details><details class="collection-menu"><summary>Accounting</summary><div class="collection-menu-items"><a href="/membership-accounting">Membership Accounting Codes</a></div></details><details class="collection-menu"><summary>Engineering Analysis</summary><div class="collection-menu-items"><a href="/engineering-data">Feeder Engineering Data</a><a href="/engineering-feeder-ratecode">Feeder and RateCode Summary</a></div></details><a href="/itdata">Infotech Data Reports</a><a href="/settings">Settings</a><details class="collection-menu menu-align-right"><summary>Checker</summary><div class="collection-menu-items"><a href="/rate-checker">Approved-rate Checker</a><a href="/lifeline-checker">Lifeline Variance Checker</a><a href="/lifeline-paid-posting">Lifeline Paid Posting</a></div></details></nav>';
+      const mainNav='<nav aria-label="Main reports"><details class="collection-menu"><summary>Reports</summary><div class="collection-menu-items"><a href="/">Tables</a><a href="/visual-report">Graphs</a></div></details><a href="/aging-report">Aging</a><details class="collection-menu"><summary>Billing</summary><div class="collection-menu-items"><details class="collection-menu-submenu"><summary>Collection</summary><div class="collection-menu-items"><a href="/cash-flow">Cash Flow</a><a href="/collection-monitoring">Collection Monitoring</a><a href="/collection-components">Collection Components</a><a href="/collector-report">Collector Report</a><a href="/lifeline-collection">Lifeline Collection</a><a href="/non-power-bill-collection">Non-Power Bill Collection</a><a href="/lifeline-report">Lifeline</a><a href="/delinquent-report">Delinquent Consumers</a><a href="/unpaid-by-kwh">Unpaid Bills by kWh</a></div></details><details class="collection-menu-submenu"><summary>CNPL</summary><div class="collection-menu-items"><a href="/cnpl-accounts">Account List</a><a href="/cnpl-collection-monitoring">Collection Monitoring</a></div></details><details class="collection-menu-submenu"><summary>Sales</summary><div class="collection-menu-items"><a href="/monthly-sales-report">Monthly SR</a><a href="/overall-sales">Overall Sales Report</a><a href="/sales-by-area">Sales by Area</a><a href="/ninja-vat">Ninja VAT</a><a href="/accounting-report">Accounting Account Codes</a><a href="/accounting-by-municipality">RateCode by Municipality</a><a href="/sales-register">Sales Register</a><a href="/sales-register-recap">Sales Register Recap</a></div></details><details class="collection-menu-submenu"><summary>Billing System</summary><div class="collection-menu-items"><a href="/bills-inquiry">Bills Inquiry</a><a href="/billing-deposit-analysis">Consumption and Bill Deposits</a><details class="collection-menu-submenu"><summary>Regular</summary><div class="collection-menu-items"><a href="/?report=billing-summary">Billing Summary</a></div></details><details class="collection-menu-submenu"><summary>Net Metering</summary><div class="collection-menu-items"><a href="/netmetering#entry">Manual Post</a><a href="/netmetering#teller">Teller</a><a href="/netmetering#new-consumer">New Consumer</a><a href="/netmetering#reading-schedule">Reading Schedule</a><details class="collection-menu-submenu"><summary>Rates</summary><div class="collection-menu-items" id="netmetering-rate-menu"><a href="/netmetering#rates" id="rates-open">Edit Rates</a><a href="/netmetering#bill-list">All available months</a></div></details><a href="/netmetering#payment-posting">Post Payment</a></div></details><details class="collection-menu-submenu"><summary>BAPA</summary><div class="collection-menu-items"><a href="/itdata#bapa-reports">BAPA Reports</a></div></details></div></details><details class="collection-menu-submenu"><summary>Disco Analysis</summary><div class="collection-menu-items"><a href="/disco-analysis">Disconnection Analysis</a></div></details><details class="collection-menu-submenu"><summary>Route Analysis</summary><div class="collection-menu-items"><a href="/route-reading">Route Monitoring Reading</a><a href="/route-unpaid">Route Monitoring for Unpaid</a></div></details></div></details><details class="collection-menu"><summary>Cashiering</summary><div class="collection-menu-items"><a href="/compromise-agreement-monitoring">Compromise Agreements</a><a href="/receipts">Receipts</a><a href="/compromise-agreement-monitoring#teller">Teller</a></div></details><details class="collection-menu"><summary>Accounting</summary><div class="collection-menu-items"><a href="/membership-accounting">Membership Accounting Codes</a></div></details><details class="collection-menu"><summary>Engineering Analysis</summary><div class="collection-menu-items"><a href="/engineering-data">Feeder Engineering Data</a><a href="/engineering-feeder-ratecode">Feeder and RateCode Summary</a></div></details><a href="/itdata">Infotech Data Reports</a><a href="/settings">Settings</a><details class="collection-menu menu-align-right"><summary>Checker</summary><div class="collection-menu-items"><a href="/rate-checker">Approved-rate Checker</a><a href="/lifeline-checker">Lifeline Variance Checker</a><a href="/lifeline-paid-posting">Lifeline Paid Posting</a></div></details></nav>';
       content=content.replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/,mainNav);
       content=content.replace('<a href="/membership-accounting">Membership Accounting Codes</a>','<a href="/membership-accounting">Membership Accounting Codes</a><a href="/mfsr">Monthly Financial Statement Report</a><a href="/other-charges-report">Other Charges Collection</a>');
       content=content.replace('<a href="/cnpl-accounts">Account List</a><a href="/collection-monitoring">Collection Monitoring</a>','<a href="/cnpl-accounts">Account List</a><a href="/cnpl-collection-monitoring">Collection Monitoring</a>');
@@ -1878,8 +1917,9 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==="GET"&&u.pathname==="/api/aging-report"){
       const database=u.searchParams.get('database')??databases[0]?.database,referenceMonth=u.searchParams.get('referenceMonth')??months[0],area=u.searchParams.get('area')??'all',rateCode=u.searchParams.get('rateCode')??'all',bracketType=u.searchParams.get('bracketType')??'standard';
       const validMonth=/^(0[1-9]|1[0-2])\d{2}$/.test(referenceMonth),validArea=area==='all'||/^\d{3}$/.test(area),validRate=rateCode==='all'||/^[A-Z]$/.test(rateCode);
-      if(!database||!allowed.has(database)||!validMonth||!validArea||!validRate||!['standard','old'].includes(bracketType))return json(res,400,{error:'Invalid aging report filters'});
-      return json(res,200,await agingReport(database,referenceMonth,area,rateCode,bracketType,u.searchParams.get('refresh')==='1'));
+      const reportType=u.searchParams.get('reportType')??'consumer',isBapa=Object.hasOwn(bapaAgingRates,reportType);
+      if((!isBapa&&reportType!=='consumer')||(!allowed.has(database)&&!(isBapa&&database==='all'))||!validMonth||!validArea||!validRate||!['standard','old'].includes(bracketType))return json(res,400,{error:'Invalid aging report filters'});
+      return json(res,200,await agingReport(database,referenceMonth,area,isBapa?bapaAgingRates[reportType]:rateCode,isBapa?'old':bracketType,reportType,u.searchParams.get('refresh')==='1'));
     }
     if(req.method==="GET"&&u.pathname==="/api/loss-report"){
       const database=u.searchParams.get('database')??'all',billMonth=u.searchParams.get('billMonth')??months[0];
