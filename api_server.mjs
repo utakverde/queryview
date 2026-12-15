@@ -166,8 +166,12 @@ let ecpayUnpaidActive=0;
 const ecpayUnpaidQueue=[];
 async function withEcpayUnpaidSlot(task){
   if(ecpayUnpaidActive>=ecpayUnpaidConcurrency)await new Promise(resolve=>ecpayUnpaidQueue.push(resolve));
-  ecpayUnpaidActive++;
-  try{return await task()}finally{ecpayUnpaidActive--;ecpayUnpaidQueue.shift()?.()}
+  else ecpayUnpaidActive++;
+  try{return await task()}finally{
+    const next=ecpayUnpaidQueue.shift();
+    if(next)next();
+    else ecpayUnpaidActive--;
+  }
 }
 async function ecpayUnpaidSqlAsync(database,statement){return withEcpayUnpaidSlot(()=>sqlAsync(database,statement))}
 async function billsInquirySqlAsync(database,statement){return mysqlFromStdin(mysqlExe,[...mysqlArgs,database],statement,30000)}
@@ -874,25 +878,40 @@ const ecpayNonBapaClause=" AND COALESCE(RateCode,'') NOT IN ('B','L')";
 const ecpayCache=new Map(),ecpayRefreshes=new Map();
 const ecpayUnpaidCacheTtlMs=Number(process.env.ECPAY_UNPAID_CACHE_MS??6*60*60*1000);
 async function ecpayArrears(database,accountNumbers,surchargeBillMonth=''){
-  const accounts=[...new Set(accountNumbers.map(value=>String(value??'').trim()).filter(Boolean))],rows=new Map(),chunkSize=750;
-  for(let offset=0;offset<accounts.length;offset+=chunkSize){
-    const accountList=accounts.slice(offset,offset+chunkSize).map(value=>`'${escapeSql(value)}'`).join(','),surchargeExpr=surchargeBillMonth?`COALESCE(SUM(CASE WHEN BillMonth='${surchargeBillMonth}' AND DATE_ADD(PresentReadingDate,INTERVAL 10 DAY)<=CURDATE() THEN TotalBill ELSE 0 END),0)`:'0';
-    const output=await ecpayUnpaidSqlAsync(database,`SELECT AccountNumber,COALESCE(SUM(TotalBill),0),${surchargeExpr} FROM billhistory FORCE INDEX (AccountNoIndex) WHERE AccountNumber IN (${accountList}) AND (flag_paid IS NULL OR flag_paid<>'Y') AND TotalBill>0 AND COALESCE(RateCode,'') NOT IN ('B','L')${ecpayAreaClause(database)} GROUP BY AccountNumber`);
-    for(const row of parse(output,['accountNumber','unpaidTotal','surchargeBase']))rows.set(row.accountNumber,{unpaidTotal:Number(row.unpaidTotal||0),surcharge:Math.round(Number(row.surchargeBase||0)*2)/100});
+  const accounts=[...new Set(accountNumbers.map(value=>String(value??'').trim()).filter(Boolean))];
+  const rows=new Map();
+  const batchSize=1500;
+  let index='idx_unpaid_account';
+  const surchargeExpr=surchargeBillMonth?`COALESCE(SUM(CASE WHEN BillMonth='${surchargeBillMonth}' AND DATE_ADD(PresentReadingDate,INTERVAL 10 DAY)<=CURDATE() THEN TotalBill ELSE 0 END),0)`:'0';
+  for(let offset=0;offset<accounts.length;offset+=batchSize){
+    const accountList=accounts.slice(offset,offset+batchSize).map(value=>`'${escapeSql(value)}'`).join(',');
+    const statement=indexName=>`SELECT AccountNumber,COALESCE(SUM(TotalBill),0),${surchargeExpr} FROM billhistory FORCE INDEX (${indexName}) WHERE AccountNumber IN (${accountList}) AND (flag_paid IS NULL OR flag_paid<>'Y') AND TotalBill>0${ecpayNonBapaClause}${ecpayAreaClause(database)} GROUP BY AccountNumber`;
+    let output;
+    try{
+      output=await ecpayUnpaidSqlAsync(database,statement(index));
+    }catch(error){
+      if(index!=='idx_unpaid_account'||!/ERROR 1176\b/.test(error.message))throw error;
+      index='AccountNoIndex';
+      output=await ecpayUnpaidSqlAsync(database,statement(index));
+    }
+    for(const row of parse(output,['accountNumber','unpaidTotal','surchargeBase'])){
+      rows.set(row.accountNumber,{unpaidTotal:Number(row.unpaidTotal||0),surcharge:Math.round(Number(row.surchargeBase||0)*2)/100});
+    }
   }
   return rows;
 }
 async function buildEcpayUnpaid(database,connStatus='all',billMonths=[],surchargeBillMonth=''){
   if(database==='all'){
-    const reports=[];for(const office of databases)reports.push(await buildEcpayUnpaid(office.database,connStatus,billMonths,surchargeBillMonth));
+    const reports=await Promise.all(databases.map(office=>buildEcpayUnpaid(office.database,connStatus,billMonths,surchargeBillMonth)));
     const rows=reports.flatMap(report=>report.rows).sort((a,b)=>a.accountNumber.localeCompare(b.accountNumber,undefined,{numeric:true})||a.billMonth.localeCompare(b.billMonth));
     return{generatedAt:new Date().toISOString(),database:'all',label:'All offices',billMonths,surchargeBillMonth,collectorCode:'EZPay id',rows,totals:{records:rows.length,totalBill:rows.reduce((sum,row)=>sum+row.totalBill,0),surcharge:rows.reduce((sum,row)=>sum+(row.surcharge||0),0)}};
   }
   const office=databases.find(item=>item.database===database);if(!office)throw new Error('Select a valid office database.');
-  const statusJoin=` LEFT JOIN master ecpay_master ON ecpay_master.Code=billhistory.Code`;
+  const statusJoin=connStatus==='all'?'':` LEFT JOIN master ecpay_master ON ecpay_master.Code=billhistory.Code`;
+  const statusColumn=statusJoin?`,COALESCE(ecpay_master.ConnStatus,'')`:'';
   const currentNonBapaClause=ecpayNonBapaClause.replace('RateCode','billhistory.RateCode'),currentAreaClause=ecpayAreaClause(database).replace('Area','billhistory.Area');
   const monthClause=` AND billhistory.BillMonth IN (${billMonths.map(month=>`'${month}'`).join(',')})`,currentIndex='BillMonthIndex';
-  const currentSql=`SELECT billhistory.AccountNumber,billhistory.Name,billhistory.BillMonth,DATE_FORMAT(DATE_ADD(billhistory.PresentReadingDate,INTERVAL 10 DAY),'%m/%d/%Y'),DATE_FORMAT(billhistory.PresentReadingDate,'%Y-%m-%d'),COALESCE(ecpay_master.ConnStatus,'') FROM billhistory FORCE INDEX (${currentIndex})${statusJoin} WHERE (billhistory.flag_paid IS NULL OR billhistory.flag_paid<>'Y') AND billhistory.TotalBill>0 AND CHAR_LENGTH(TRIM(COALESCE(billhistory.AccountNumber,'')))>=8 AND TRIM(billhistory.AccountNumber) REGEXP '^[0-9]+$'${monthClause}${currentNonBapaClause}${currentAreaClause} ORDER BY billhistory.AccountNumber,billhistory.PresentReadingDate DESC,billhistory.Entry DESC`;
+  const currentSql=`SELECT billhistory.AccountNumber,billhistory.Name,billhistory.BillMonth,DATE_FORMAT(DATE_ADD(billhistory.PresentReadingDate,INTERVAL 10 DAY),'%m/%d/%Y'),DATE_FORMAT(billhistory.PresentReadingDate,'%Y-%m-%d')${statusColumn} FROM billhistory FORCE INDEX (${currentIndex})${statusJoin} WHERE (billhistory.flag_paid IS NULL OR billhistory.flag_paid<>'Y') AND billhistory.TotalBill>0 AND CHAR_LENGTH(TRIM(COALESCE(billhistory.AccountNumber,'')))>=8 AND TRIM(billhistory.AccountNumber) REGEXP '^[0-9]+$'${monthClause}${currentNonBapaClause}${currentAreaClause} ORDER BY billhistory.AccountNumber,billhistory.PresentReadingDate DESC,billhistory.Entry DESC`;
   const currentOutput=await ecpayUnpaidSqlAsync(database,currentSql),candidates=parse(currentOutput,['accountNumber','name','billMonth','dueDate','readingDate','connectionStatus']).filter(row=>connStatus==='all'||row.connectionStatus===connStatus),latestByAccount=new Map();
   for(const row of candidates)if(!latestByAccount.has(row.accountNumber))latestByAccount.set(row.accountNumber,row);
   const arrears=await ecpayArrears(database,[...latestByAccount.keys()],surchargeBillMonth),rows=[...latestByAccount.values()].map(({readingDate,connectionStatus,...row})=>({...row,totalBill:arrears.get(row.accountNumber)?.unpaidTotal??0,surcharge:arrears.get(row.accountNumber)?.surcharge??0})).filter(row=>row.totalBill>0);
