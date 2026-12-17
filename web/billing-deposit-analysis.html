@@ -66,10 +66,11 @@
         <button id="deposit-export" type="button" disabled>Export filtered dataset to CSV</button>
       </div>
       <p class="verification-method" id="deposit-result" role="status"></p>
+      <p class="verification-method" id="master-deposit-result" role="status"></p>
       <div class="sd-table-wrap verification-table-wrap" tabindex="0" aria-label="Consumption and deposit estimates">
         <table><thead><tr><th>Account</th><th>Consumer</th><th>Office</th><th>Account type</th><th>Connection</th><th>Disconnection date</th><th>Rate</th>
           <th>Usable kWh months</th><th>Average kWh</th><th>Usable bill months</th><th>Average bill</th>
-          <th>Recorded payments</th><th>Deposit reference</th><th>Variance vs recorded</th><th>Review</th></tr></thead>
+          <th>Recorded payments</th><th>Deposit reference</th><th>Variance vs recorded</th><th>Review</th><th>Master deposit</th><th>Action</th></tr></thead>
         <tbody id="deposit-rows"></tbody></table>
       </div>
       <footer class="verification-pager"><span id="deposit-page"></span><div>
@@ -78,6 +79,21 @@
       </div></footer>
     </section>
   </main>
-  <script type="module" src="/membership-deposit-analysis.js?v=4"></script>
+  <dialog id="master-deposit-dialog" aria-labelledby="master-deposit-heading">
+    <form id="master-deposit-form">
+      <h3 id="master-deposit-heading">Save security deposit</h3>
+      <p id="master-deposit-account"></p>
+      <p id="master-deposit-current"></p>
+      <div class="verification-filters">
+        <label>Verified security deposit (PHP)<input id="master-deposit-amount" type="number" min="0" max="9999999999.99" step="0.01" required></label>
+      </div>
+      <p id="master-deposit-feedback" role="status"></p>
+      <div class="verification-actions">
+        <button id="master-deposit-cancel" type="button">Cancel</button>
+        <button id="master-deposit-save" type="submit">Save to billing master</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/membership-deposit-analysis.js?v=6"></script>
 </body>
 </html>

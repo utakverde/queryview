@@ -22,16 +22,16 @@ BAPA mother-meter versus individual-consumer loss analysis is available at `/los
 
 ## Install On Another Windows PC
 
-Run `BUILD_PORTABLE_PACKAGE.bat` on the source PC. It creates `outputs/SAMELCO-II-Reports-Portable.zip` with bundled Node.js and MySQL client executables. Private credentials and cached consumer report data are excluded.
+Run `BUILD_PORTABLE_PACKAGE.bat` on a Windows source PC. It creates a timestamped ZIP in `outputs/` containing the complete project/repository, local application data, saved connection settings, npm dependencies, and bundled Node.js/MySQL runtimes. Previous portable ZIPs are left untouched. See [PORTABLE-TRANSFER.md](PORTABLE-TRANSFER.md) for the transfer steps and database boundaries.
 
 On the destination PC:
 
-1. Extract the ZIP to a permanent folder such as `C:\SAMELCO-II-Reports`.
-2. Run `INSTALL.bat`.
-3. Enter the live MySQL server IP, port, user, and password.
-4. The installer verifies all four databases and creates Start, Stop, Open, and Configure shortcuts on the desktop.
+1. Copy the ZIP and its SHA-256 file to the destination PC, then extract it to a writable folder.
+2. Run `INSTALL.bat` and press Enter to keep the copied settings and data.
+3. Type `Y` at the prompt if you need to change the billing server or database names.
+4. The installer creates Start, Stop, Open, and Configure shortcuts on the desktop.
 
-No administrator access is required unless Windows Firewall must be opened for LAN clients. Use `CONFIGURE.bat` again whenever the database server, credentials, or any of the four database names change.
+Use **Configure SAMELCO II Reports** or the Database Settings page to update connections later. The package contains private connection settings and local report/export data; protect the ZIP accordingly. Server-side MySQL/SQL Server databases are not exported by this package.
 
 ## API
 

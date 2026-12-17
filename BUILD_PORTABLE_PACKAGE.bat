@@ -10,6 +10,6 @@ if errorlevel 1 (
 )
 echo.
 echo Portable installer package created successfully.
-echo outputs\SAMELCO-II-Reports-Portable.zip
+echo Check the outputs folder for the timestamped ZIP and SHA-256 file.
 pause
 exit /b 0

@@ -2,6 +2,8 @@
 setlocal EnableExtensions DisableDelayedExpansion
 title Configure SAMELCO II Reports
 cd /d "%~dp0"
+if not defined NODE_EXE if exist "%~dp0runtime\node.exe" set "NODE_EXE=%~dp0runtime\node.exe"
+if not defined NODE_EXE set "NODE_EXE=node.exe"
 
 echo.
 echo SAMELCO II Reports - Database Connection
@@ -79,6 +81,13 @@ set /p "DB_COUNT=" < "%TEMP%\samelco_db_test.txt"
 del "%TEMP%\samelco_db_test.txt" >nul 2>&1
 if not "%DB_COUNT%"=="4" (
   echo ERROR: Connected successfully, but only %DB_COUNT% of 4 required databases are accessible.
+  pause
+  exit /b 1
+)
+echo Applying the verified billing connection while preserving other connection settings...
+"%NODE_EXE%" "%~dp0APPLY_SERVER_SETTINGS.mjs"
+if errorlevel 1 (
+  echo ERROR: The verified connection could not be saved to connection.settings.json.
   pause
   exit /b 1
 )

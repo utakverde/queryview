@@ -21,8 +21,17 @@ if not exist "runtime\mysql.exe" (
   exit /b 1
 )
 
+if not exist "%~dp0connection.settings.json" goto configure_settings
+echo The portable package includes the saved connections and local application data.
+set "RECONFIGURE="
+set /p "RECONFIGURE=Keep the copied settings? Press Enter for yes, or type Y to reconfigure billing: "
+if /i not "%RECONFIGURE%"=="Y" goto settings_ready
+
+:configure_settings
 call "%~dp0CONFIGURE.bat"
 if errorlevel 1 exit /b 1
+
+:settings_ready
 
 echo.
 echo Creating desktop shortcuts...

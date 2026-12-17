@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sales Replication · SAMELCO II</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/sales-replication.css">
+</head>
+<body class="ui-uniform">
+  <header><div class="mark" aria-hidden="true">S II</div><div class="site-brand"><p class="eyebrow">Database intelligence</p><h1>SAMELCO II reports</h1></div><nav></nav><div class="live"><i></i> Sales connection</div></header>
+  <main class="replication-page">
+    <section class="intro visual-intro"><div><p class="eyebrow">Data Operations</p><h2>Sales<br><em>replication.</em></h2></div><p>Copy a selected billing month from <code>sales_connection</code> into QueryViews and reconcile its bills against live billing.</p></section>
+    <div id="replication-error" class="error" hidden></div>
+    <section class="replication-card">
+      <div class="replication-heading"><div><p class="eyebrow">Monthly replication</p><h3>Choose a bill month</h3></div><div class="connection-pills"><span id="connection-state" class="state-pill">Checking connection…</span><span id="pen-state" class="state-pill">Checking PEN Brain…</span></div></div>
+      <div class="replication-controls">
+        <label for="bill-month">Bill month<select id="bill-month" disabled><option value="">Loading available months…</option></select></label>
+        <button id="refresh" class="secondary" type="button">Refresh status</button>
+        <button id="run-replication" type="button" disabled>Replicate selected month</button>
+        <button id="generate-latebills" class="secondary" type="button" disabled>Generate late bills</button>
+        <button id="generate-adjustments" class="secondary" type="button" disabled>Generate adjustments</button>
+      </div>
+      <p class="replication-note">All four offices and the Regular, Individual, and Mother bill tables are included. Older months that were not previously replicated are also recorded as late bills. Matching uses Code + BillMonth; differences in any comparable bill field are recorded as adjustments.</p>
+      <div id="run-result" class="run-result" hidden></div>
+    </section>
+    <section class="replication-card">
+      <div class="replication-heading"><div><p class="eyebrow">Source coverage</p><h3>Available bill months</h3></div><span id="source-summary"></span></div>
+      <div class="replication-table-wrap"><table><thead><tr><th>Office</th><th>Source database</th><th>Regular</th><th>Individual</th><th>Mother</th></tr></thead><tbody id="source-rows"><tr><td colspan="5" class="empty">Loading source databases…</td></tr></tbody></table></div>
+    </section>
+    <section class="replication-grid">
+      <article class="replication-card"><div class="replication-heading"><div><p class="eyebrow">QueryViews destination</p><h3>Current table rows</h3></div></div><div id="table-counts" class="table-counts"></div></article>
+      <article class="replication-card"><div class="replication-heading"><div><p class="eyebrow">Run history</p><h3>Recent bill-month replications</h3></div></div><div class="replication-table-wrap"><table><thead><tr><th>Source</th><th>Table</th><th>Month</th><th>Rows</th><th>Completed</th></tr></thead><tbody id="run-rows"><tr><td colspan="5" class="empty">Loading replication history…</td></tr></tbody></table></div></article>
+    </section>
+  </main>
+  <script type="module" src="/sales-replication.js"></script>
+</body>
+</html>

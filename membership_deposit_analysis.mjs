@@ -4,18 +4,19 @@ export function depositMonths(endMonth) {
     new Date(Date.UTC(year, month - 12 + index, 1)).toISOString().slice(0, 7));
 }
 
-export function depositHistorySql(months) {
+export function depositHistorySql(months, depositTables = new Set()) {
   const billMonths = months.map(month => "'" + month.slice(5) + month.slice(2, 4) + "'").join(',');
   return ['', '_bm', '_bi'].map(suffix => `
     SELECT 'master${suffix}', TRIM(AccountNumber), Code, COALESCE(TRIM(Name),''),
       COALESCE(ConnStatus,''), COALESCE(RateCode,''),
       CASE WHEN UPPER(TRIM(ConnStatus))='D' AND DisconnectionDate>'0000-00-00'
-        THEN DATE_FORMAT(DisconnectionDate,'%Y-%m-%d') END, 0, 0, NULL, 0, NULL
+        THEN DATE_FORMAT(DisconnectionDate,'%Y-%m-%d') END, 0, 0, NULL, 0, NULL,
+      ${depositTables.has('master' + suffix) ? 'SecurityDeposit' : 'NULL'}
     FROM master${suffix}
     WHERE AccountNumber IS NOT NULL AND TRIM(AccountNumber)<>''
     UNION ALL
     SELECT 'billhistory${suffix}', TRIM(b.AccountNumber), b.Code, '', '', '', NULL,
-      COUNT(*), COUNT(b.kwh), SUM(b.kwh), COUNT(b.amount), SUM(b.amount)
+      COUNT(*), COUNT(b.kwh), SUM(b.kwh), COUNT(b.amount), SUM(b.amount), NULL
     FROM (
       SELECT Code, AccountNumber, BillMonth,
         CASE WHEN MIN(KilowattHour)=MAX(KilowattHour)
@@ -41,7 +42,7 @@ export function latestDepositBillSql(accounts, firstMonth) {
     const numbers = [...new Set(missing.filter(account => account.table === table)
       .map(account => account.accountNumber))];
     if (!numbers.length) return [];
-    const literals = numbers.map(number =>
+    const literals = numbers.map(number => /^[A-Za-z0-9 ._/-]+$/.test(number) ? "'" + number + "'" :
       "CONVERT(X'" + Buffer.from(number, 'utf8').toString('hex') + "' USING utf8mb4)");
     return [`
       SELECT '${table}', TRIM(AccountNumber), Code,
@@ -49,7 +50,7 @@ export function latestDepositBillSql(accounts, firstMonth) {
       FROM (
         SELECT Code, AccountNumber, CONCAT(RIGHT(BillMonth,2), LEFT(BillMonth,2)) bill_period,
           MIN(TotalBill) amount
-        FROM billhistory${suffix}
+        FROM billhistory${suffix} FORCE INDEX (AccountNoIndex)
         WHERE AccountNumber IN (${literals.join(',')})
           AND BillMonth REGEXP '^(0[1-9]|1[0-2])[0-9]{2}$'
           AND CONCAT(RIGHT(BillMonth,2), LEFT(BillMonth,2)) < '${cutoff}'
@@ -122,6 +123,9 @@ export function depositAnalysisRow(match, recordedDeposit, basis, repeatedNumber
     accountNumber: match.accountNumber, memberName: match.name,
     office: match?.office ?? '', source: match?.table ?? '', rateCode: match?.rateCode ?? '',
     status, disconnectionDate: match.disconnectionDate || null, monthsWithHistory: Number(match?.months ?? 0), kwhMonths, billMonths,
+    database: match.database, code: match.code,
+    masterDeposit: match.masterDeposit === 'NULL' || !match.masterDeposit ? null : Number(match.masterDeposit),
+    canSaveDeposit: match.depositColumnReady && !repeatedNumber && recordedDeposit > 0,
     averageKwh, averageBill, recordedDeposit, target, variance, fallbackMonth: match.fallbackMonth ?? null, review
   };
 }

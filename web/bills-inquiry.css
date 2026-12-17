@@ -9,6 +9,13 @@
 #status{min-height:24px;color:#64766e}
 .report tbody tr{transition:background-color .14s ease}
 .report tbody tr:hover{background:#f2f8f4}
+.logs-search-panel .report-head{display:block}
+.logs-search-panel .report-head p{margin:6px 0 14px;color:#64766e;font-size:13px}
+.logs-search-panel .toolbar{margin:0 0 12px}
+.logs-search-panel #logs-search-status{min-height:22px;color:#64766e}
+.logs-search-panel .table-wrap{max-height:60vh}
+.logs-search-panel table{min-width:1100px}
+.logs-search-panel td{max-width:360px;overflow-wrap:anywhere;white-space:normal}
 .view-ledger{padding:8px 12px;background:#17634b;color:#fff;border-radius:7px;white-space:nowrap}
 .view-ledger:hover{background:#0f523d;color:#fff}
 .ledger-dialog{width:min(1100px,94vw);max-height:85vh;padding:0;border:1px solid #cbd9d0;border-radius:14px;background:#fffdf7!important;color:#24372f!important;color-scheme:light;box-shadow:0 20px 70px #0005}
@@ -20,8 +27,18 @@
 .ledger-dialog .report-head{position:sticky;top:0;z-index:1;background:#fffdf7;align-items:flex-start}
 .ledger-dialog h3{margin:0 0 6px}
 .ledger-dialog p{margin:0;color:#64766e;font-size:13px}
-.ledger-dialog #ledger-close{padding:8px 12px;color:#fff;background:#17634b;border-radius:7px}
+.ledger-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.ledger-actions button{white-space:nowrap;padding:8px 12px;color:#fff;background:#17634b;border-radius:7px}
+.ledger-actions button:disabled{opacity:.55;cursor:default}
 .ledger-dialog .table-wrap{max-height:65vh;overflow:auto}
+.ledger-section{padding:0 20px 18px}
+.ledger-section h4{margin:4px 0 10px;color:#24372f;font-size:15px}
+.ledger-section .report-head{position:static;padding:0 0 8px;background:transparent}
+.ledger-section .report-head h4{margin:0 0 4px}
+.ledger-section .report-head p{color:#64766e;font-size:12px}
+.ledger-section .logs-table-wrap{max-height:36vh}
+.ledger-section .logs-table-wrap table{min-width:1050px}
+.ledger-section .logs-table-wrap td{max-width:340px;overflow-wrap:anywhere;white-space:normal}
 .ledger-dialog table{min-width:700px}
 .ledger-dialog table{min-width:850px}
 .view-invoice{height:34px;padding:0 10px;color:#fff;background:#17634b;border-radius:6px;font-size:12px}

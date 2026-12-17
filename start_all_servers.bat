@@ -2,6 +2,7 @@
 setlocal EnableExtensions
 
 set "APP_DIR=%~dp0"
+if exist "%APP_DIR%runtime\mysql.exe" set "PATH=%APP_DIR%runtime;%PATH%"
 if exist "%APP_DIR%server_settings.bat" call "%APP_DIR%server_settings.bat"
 if not defined PORT set "PORT=3001"
 if not defined REPORT_HOST set "REPORT_HOST=127.0.0.1"

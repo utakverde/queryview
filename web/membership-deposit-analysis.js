@@ -25,7 +25,7 @@ const cells = (row, display) => [
   ...[row.averageBill, row.recordedDeposit, row.target].map(value =>
     display && value !== null ? currency.format(value) : value),
   display && row.variance !== null ? decimal.format(row.variance) + '%' : row.variance,
-  row.review
+  row.review, display && row.masterDeposit != null ? currency.format(row.masterDeposit) : row.masterDeposit
 ];
 
 function render() {
@@ -35,6 +35,14 @@ function render() {
   for (const row of filtered.slice(page * pageSize, (page + 1) * pageSize)) {
     const tr = body.insertRow();
     for (const value of cells(row, true)) tr.insertCell().textContent = value ?? '—';
+    const action = tr.insertCell();
+    if (row.canSaveDeposit) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = row.masterDeposit === null ? 'Add deposit' : 'Edit deposit';
+      button.addEventListener('click', () => openMasterDeposit(row));
+      action.append(button);
+    }
   }
   $('deposit-page').textContent = data ? `Page ${page + 1} of ${pages} · ${filtered.length.toLocaleString()} accounts` : '';
   $('deposit-prev').disabled = page === 0;
@@ -82,7 +90,9 @@ form.addEventListener('submit', async event => {
     if (data.offices.includes(office)) officeFilter.value = office;
     const label = basis.selectedOptions[0].textContent.trim();
     result.textContent = `${label} · ${data.months[0]} through ${data.months.at(-1)} · ${data.rows.length.toLocaleString()} billing accounts`;
+    if (data.depositSetupNeeded) result.textContent += ' · Some billing master tables require the security-deposit column before saving.';
     if (!data.paymentsAvailable) result.textContent += ' · Recorded Membership payments are unavailable.';
+    if (data.olderBillsAvailable === false) result.textContent += ' · Some accounts without a bill in the selected period are missing their older bill reference.';
     filterRows();
   } catch (error) {
     result.textContent = error.message;
@@ -105,7 +115,7 @@ $('deposit-export').addEventListener('click', () => {
   };
   const headers = ['Basis', 'From', 'Through', 'Account', 'Consumer', 'Office', 'Account type', 'Connection', 'Disconnection date', 'Rate',
     'Usable kWh months', 'Average kWh', 'Usable bill months', 'Average bill (PHP)',
-    'Recorded deposit payments (PHP)', 'Deposit reference (PHP)', 'Variance vs recorded (%)', 'Review'];
+    'Recorded deposit payments (PHP)', 'Deposit reference (PHP)', 'Variance vs recorded (%)', 'Review', 'Master deposit (PHP)'];
   const rows = filtered.map(row => [data.basis, data.months[0], data.months.at(-1), ...cells(row, false)]);
   const url = URL.createObjectURL(new Blob(['\uFEFF', [headers, ...rows].map(row =>
     row.map(escapeCsv).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'}));
@@ -114,6 +124,58 @@ $('deposit-export').addEventListener('click', () => {
   link.download = `billing-deposits-${data.basis}-${data.months.at(-1)}.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
+});
+
+const masterDialog = $('master-deposit-dialog');
+const masterAmount = $('master-deposit-amount');
+const masterFeedback = $('master-deposit-feedback');
+const masterSave = $('master-deposit-save');
+const masterCancel = $('master-deposit-cancel');
+let selectedAccount;
+
+function openMasterDeposit(row) {
+  selectedAccount = row;
+  $('master-deposit-account').textContent = [
+    row.accountNumber, row.memberName, row.office, sources[row.source]?.label
+  ].join(' · ');
+  const current = row.masterDeposit === null ? 'Unset' : currency.format(row.masterDeposit);
+  $('master-deposit-current').textContent = `Billing master deposit ${current} · Recorded payments ${currency.format(row.recordedDeposit)}`;
+  masterAmount.value = (row.masterDeposit ?? row.recordedDeposit).toFixed(2);
+  masterFeedback.textContent = '';
+  masterDialog.showModal();
+}
+
+masterCancel.addEventListener('click', () => masterDialog.close());
+masterDialog.addEventListener('cancel', event => {
+  if (masterSave.disabled) event.preventDefault();
+});
+$('master-deposit-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const row = selectedAccount;
+  if (!row || masterSave.disabled) return;
+  const {database, source, accountNumber, code} = row;
+  const amount = masterAmount.valueAsNumber.toFixed(2);
+  const expected = row.masterDeposit === null ? null : row.masterDeposit.toFixed(2);
+  masterSave.disabled = masterCancel.disabled = masterAmount.disabled = true;
+  masterFeedback.textContent = 'Saving deposit…';
+  try {
+    const response = await fetch('/api/billing/security-deposit', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({database, source, accountNumber, code, amount, expected})
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error);
+    row.masterDeposit = payload.masterDeposit;
+    masterDialog.close();
+    render();
+    $('master-deposit-result').textContent =
+      `Saved ${currency.format(row.masterDeposit)} to the billing master for account ${accountNumber}.`;
+  } catch (error) {
+    masterFeedback.textContent = error.message;
+  } finally {
+    masterSave.disabled = masterCancel.disabled = masterAmount.disabled = false;
+  }
 });
 
 const estimateResult = $('deposit-estimate-result');
