@@ -107,7 +107,7 @@ const postLogObserver=new IntersectionObserver(entries=>{
 postLogObserver.observe($('#post-logs'));
 $('#unpaid-pagination').addEventListener('click',event=>{
   const button=event.target.closest('[data-page-scope="unpaid"]');
-  if(!button||!unpaidData)return;
+  if(!button||button.disabled||!unpaidData)return;
   unpaidPage+=Number(button.dataset.pageStep);
   renderUnpaidPage();
 });

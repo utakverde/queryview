@@ -88,6 +88,27 @@ async function sqlServerDriver(){sqlServerModulePromise??=import('mssql').then(m
 function sqlServerConfig(database,settings=sqlServerConnection){return{server:settings.host,...(!settings.instanceName?{port:Number(settings.port||1433)}:{}),user:settings.user,password:settings.password,database,pool:{max:4,min:0,idleTimeoutMillis:30000},connectionTimeout:15000,requestTimeout:30000,options:{encrypt:settings.encrypt!==false,trustServerCertificate:settings.trustServerCertificate!==false,...(settings.instanceName?{instanceName:settings.instanceName}:{})}}}
 async function sqlServerPool(database){if(!sqlServerConnection.enabled)throw new Error('Enable the SQL Server connection in Database Settings first.');let poolPromise=sqlServerPools.get(database);if(!poolPromise){poolPromise=sqlServerDriver().then(sql=>{const pool=new sql.ConnectionPool(sqlServerConfig(database));pool.on('error',error=>console.error('SQL Server pool error:',error.message));return pool.connect()});sqlServerPools.set(database,poolPromise);poolPromise.catch(()=>sqlServerPools.delete(database))}return poolPromise}
 function publicConnectionSettings(){return{host:mysqlHost,port:Number(mysqlPort||3306),user:mysqlUser,executable:mysqlExe,hasPassword:Boolean(mysqlPassword),databases:databases.map(item=>({...item})),salesConnection:{name:'sales_connection',enabled:Boolean(salesConnection.host),host:salesConnection.host||mysqlHost,port:Number(salesConnection.port||mysqlPort||3306),user:salesConnection.user||mysqlUser,executable:salesConnection.executable||mysqlExe,hasPassword:Boolean(salesConnection.password),databases:(salesConnection.databases||databases).map(item=>({...item}))},itProgram:{...itProgramConnection,password:undefined,hasPassword:Boolean(itProgramConnection.password)},membership:{...membershipDatabase,host:membershipHost,port:Number(membershipPort||3306),user:membershipUser,executable:membershipExe,hasPassword:Boolean(membershipPassword)},membershipReplica:{...membershipReplica,password:undefined,hasPassword:Boolean(membershipReplica.password)},ecpayAudit:{enabled:auditEnabled,database:ecpayAuditDatabase,host:auditHost,port:auditPort,user:auditUser,executable:auditExe,hasPassword:Boolean(auditPassword)},sqlServer:{...sqlServerConnection,password:undefined,hasPassword:Boolean(sqlServerConnection.password),databases:sqlServerConnection.databases.map(item=>({...item}))}}}
+async function testMembershipDeposits(input) {
+  const settings = {
+    host: String(input.host ?? '').trim(),
+    port: Number(input.port),
+    user: String(input.user ?? '').trim(),
+    executable: String(input.executable ?? '').trim(),
+    database: String(input.database ?? '').trim(),
+    password: String(input.password || savedConnection.membershipDeposits?.password || '')
+  };
+  if (!settings.host || !settings.user || !settings.executable ||
+      !Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535 ||
+      !/^[A-Za-z0-9_]{1,64}$/.test(settings.database)) {
+    throw new Error('Enter a valid Membership 8.4 host, port, database, user, and MySQL executable.');
+  }
+  const args = ['--no-defaults', '--protocol=TCP', '-h', settings.host, '-P', String(settings.port),
+    '-u', settings.user, '-N', '-B', settings.database, '-e',
+    'SELECT VERSION(); SELECT 1 FROM security_deposit_payments LIMIT 1;'];
+  const result = await checkMysqlConnection(settings.executable, args, 'Membership 8.4', { MYSQL_PWD: settings.password });
+  if (!result.stdout.startsWith('8.4.')) throw new Error('The Membership connection must use MySQL 8.4.');
+  return settings;
+}
 function candidateSalesConnection(input){const clean=value=>String(value??'').trim(),host=clean(input.host),user=clean(input.user),executable=clean(input.executable)||mysqlExe,port=Number(input.port),items=Array.isArray(input.databases)?input.databases:[];if(!host||host.length>255||!user||user.length>128||!Number.isInteger(port)||port<1||port>65535||items.length!==4)throw new Error('Enter a valid sales connection host, port, user, and four databases.');const nextDatabases=items.map((item,index)=>{const database=clean(item.database),label=clean(item.label);if(!/^[A-Za-z0-9_$-]{1,128}$/.test(database)||!label||label.length>80)throw new Error(`Check sales database ${index+1} name and label.`);return{database,label}});return{name:'sales_connection',host,port,user,executable,password:clean(input.password)||salesConnection.password||'',databases:nextDatabases}}
 async function testSalesConnection(settings){const args=['-h',settings.host,'-P',String(settings.port),'-u',settings.user,'-N','-B','-e','SELECT SCHEMA_NAME FROM information_schema.SCHEMATA;'];const {stdout}=await checkMysqlConnection(settings.executable,args,'Sales connection',settings.password?{MYSQL_PWD:settings.password}:{});const available=new Set(stdout.trim().split(/\r?\n/).filter(Boolean)),missing=settings.databases.filter(item=>!available.has(item.database)).map(item=>item.database);if(missing.length)throw new Error(`Connected to the sales server, but these databases were not found: ${missing.join(', ')}`);return{ok:true,message:`Sales connection successful. ${settings.databases.map(item=>item.database).join(', ')} are available.`}}
 async function testMembershipReplicaConnection(settings){if(!settings?.enabled)return{ok:true,skipped:true};const args=['-h',settings.host,'-P',String(settings.port||3306),'-u',settings.user,'-N','-B','-e',`SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='${String(settings.database).replaceAll("'","\\'")}';`];const {stdout}=await checkMysqlConnection(settings.executable||mysqlExe,args,'Membership replica',settings.password?{MYSQL_PWD:settings.password}:{});if(!stdout.trim())throw new Error(`Connected to the Membership replica server, but database ${settings.database} was not found.`);return{ok:true,message:`Membership replica connection successful. ${settings.database} is available.`}}
@@ -135,7 +156,7 @@ function applyConnection(settings){applySqlServer(settings.sqlServer??sqlServerC
 async function readConnectionHistory(){try{const history=JSON.parse(await fs.readFile(connectionHistoryFile,'utf8'));return Array.isArray(history)?history:[]}catch(error){if(error.code!=='ENOENT')console.error('Unable to read connection history:',error);return[]}}
 function connectionHistoryList(history){return history.map(({id,savedAt,settings,type='billing'})=>({id,savedAt,type,name:type==='all'?'All settings':type==='sales'?'sales_connection':type==='sqlServer'?'SQL Server':'Billing connection',host:settings.host,port:settings.port,user:settings.user,databases:(settings.databases||[]).map(item=>item.label||item.database)}))}
 async function rememberConnection(settings,type='billing'){const history=await readConnectionHistory(),fingerprint=JSON.stringify(settings),existing=history.find(item=>item.type===type&&JSON.stringify(item.settings)===fingerprint);const entry={id:existing?.id||randomUUID(),savedAt:new Date().toISOString(),type,settings};const updated=[entry,...history.filter(item=>item.id!==entry.id)].slice(0,20);await fs.writeFile(connectionHistoryFile,JSON.stringify(updated,null,2),{encoding:'utf8',mode:0o600});return connectionHistoryList(updated)}
-async function saveConnection(settings){await fs.writeFile(connectionSettingsFile,JSON.stringify(settings,null,2),{encoding:'utf8',mode:0o600});savedConnection=settings;applyConnection(settings);if(auditEnabled)await ensureEcpayAuditSchema();await buildMonthCatalog()}
+async function saveConnection(settings){settings={...savedConnection,...settings};await fs.writeFile(connectionSettingsFile,JSON.stringify(settings,null,2),{encoding:'utf8',mode:0o600});savedConnection=settings;applyConnection(settings);if(auditEnabled)await ensureEcpayAuditSchema();await buildMonthCatalog()}
 const reports = [
   { id: "billing-summary", label: "Billing Summary (build_summary)", description: "Batch summary breakdown by office, source, bill month, area/book and rate: paid and unpaid bills, kWh and amounts" },
   { id: "area-address", label: "Consumers by Area", description: "Master consumer records and address coverage" },
@@ -192,8 +213,12 @@ let ecpayUnpaidActive=0;
 const ecpayUnpaidQueue=[];
 async function withEcpayUnpaidSlot(task){
   if(ecpayUnpaidActive>=ecpayUnpaidConcurrency)await new Promise(resolve=>ecpayUnpaidQueue.push(resolve));
-  ecpayUnpaidActive++;
-  try{return await task()}finally{ecpayUnpaidActive--;ecpayUnpaidQueue.shift()?.()}
+  else ecpayUnpaidActive++;
+  try{return await task()}finally{
+    const next=ecpayUnpaidQueue.shift();
+    if(next)next();
+    else ecpayUnpaidActive--;
+  }
 }
 async function ecpayUnpaidSqlAsync(database,statement){return withEcpayUnpaidSlot(()=>mysqlFromStdin(mysqlExe,[...mysqlArgs,"--connect-timeout=10",database],statement,120000))}
 async function billsInquirySqlAsync(database,statement){return mysqlFromStdin(mysqlExe,[...mysqlArgs,database],statement,30000)}
@@ -2015,7 +2040,21 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&['/itdata','/itdata.html','/itdata.js','/itdata.css','/bapa-excel.js','/senior-xlsx.js','/account-numbers-xlsx.js','/billhistory-ledger-xlsx.js'].includes(u.pathname))return staticFile(res,path.join(webDir,u.pathname==='/itdata'?'itdata.html':u.pathname.slice(1)));
     if(req.method==='GET'&&['/theme.css','/theme.js'].includes(u.pathname))return staticFile(res,path.join(webDir,u.pathname.slice(1)));
     if(req.method==="GET"&&u.pathname==="/api/health")return json(res,200,{ok:true,service:"consumer-reports",reports:reports.length+3,portableStorage:"sqlite",sqliteFile:"portable_data/reporting_cache.sqlite"});
-    if(req.method==="GET"&&u.pathname==="/api/connection-settings")return json(res,200,publicConnectionSettings());
+    if(req.method==="GET"&&u.pathname==="/api/connection-settings") {
+      const {password,...membershipDeposits}=savedConnection.membershipDeposits??{};
+      return json(res,200,{...publicConnectionSettings(),membershipDeposits:{...membershipDeposits,hasPassword:Boolean(password)}});
+    }
+    if(req.method==="POST"&&['/api/connection-settings/membership-deposits/test','/api/connection-settings/membership-deposits'].includes(u.pathname)) {
+      try {
+        const settings=await testMembershipDeposits(await requestJson(req));
+        if(!u.pathname.endsWith('/test')){
+          const next={...savedConnection,membershipDeposits:settings};
+          await fs.writeFile(connectionSettingsFile,JSON.stringify(next,null,2),{encoding:'utf8',mode:0o600});
+          savedConnection=next;
+        }
+        return json(res,200,{ok:true,message:'MySQL 8.4 can read the security deposit payments table.'});
+      }catch(error){return json(res,400,{error:error.message});}
+    }
     if(req.method==="POST"&&(u.pathname==="/api/connection-settings/sales/test"||u.pathname==="/api/connection-settings/sales")){
       try{const settings=candidateSalesConnection(await requestJson(req)),next={...savedConnection,salesConnection:settings},result=await testConnection(next);if(u.pathname.endsWith('/test'))return json(res,200,{...result,history:await rememberConnection(next,'all')});await saveConnection(next);return json(res,200,{...result,settings:publicConnectionSettings(),history:await rememberConnection(next,'all')})}catch(error){return json(res,400,{error:error.message||'Unable to test and save the sales connection.'})}
     }
@@ -2224,5 +2263,9 @@ const server=http.createServer(async(req,res)=>{
     return files[u.pathname]?staticFile(res,path.join(webDir,files[u.pathname])):json(res,404,{error:"Not found"});
   }catch(error){console.error(error);return json(res,500,{error:"Unable to load this report from the database."})}
 });
-if(auditEnabled)try{await ensureEcpayAuditSchema();await migrateSqliteEcpayLogs()}catch(error){console.error('ECPay MySQL audit setup failed; SQLite logging remains available:',error)}
-const port=Number(process.env.PORT??3000),listenHost=process.env.REPORT_HOST??"127.0.0.1";server.listen(port,listenHost,()=>{console.log(`Consumer reports app listening on http://${listenHost}:${port}`)});
+const port=Number(process.env.PORT??3000),listenHost=process.env.REPORT_HOST??"127.0.0.1";server.listen(port,listenHost,async()=>{
+  console.log(`Consumer reports app listening on http://${listenHost}:${port}`);
+  if(auditEnabled){
+    try{await ensureEcpayAuditSchema();await migrateSqliteEcpayLogs()}catch(error){console.error('ECPay MySQL audit setup failed; SQLite logging remains available:',error)}
+  }
+});

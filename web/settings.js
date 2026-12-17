@@ -13,6 +13,47 @@ function toggleSqlServer(){const enabled=form.elements['sqlserver-enabled'].chec
 async function load(){try{const response=await fetch('/api/connection-settings'),settings=await response.json();if(!response.ok)throw new Error(settings.error);for(const key of ['password','membership-password','membership-replica-password','audit-password','it-password','sqlserver-password','sales-password'])form.elements[key].value='';for(const key of ['host','port','user','executable'])form.elements[key].value=settings[key]??'';for(const key of ['host','port','user','executable'])form.elements[`sales-${key}`].value=settings.salesConnection?.[key]??settings[key]??'';for(const key of ['label','database','host','port','user','executable'])form.elements[`membership-${key}`].value=settings.membership?.[key]??(key==='label'?'MEMBERSHIP':key==='database'?'membership':'');for(const key of ['host','port','user','database','source','executable'])form.elements[`membership-replica-${key}`].value=settings.membershipReplica?.[key]??(key==='host'?'127.0.0.1':key==='port'?3306:key==='user'?'root':key==='database'?'membership_replica':key==='source'?'main':settings.executable);form.elements['membership-replica-enabled'].checked=settings.membershipReplica?.enabled===true;for(const key of ['database','host','port','user','executable'])form.elements[`audit-${key}`].value=settings.ecpayAudit?.[key]??'';form.elements['audit-enabled'].checked=settings.ecpayAudit?.enabled!==false;for(const key of ['database','host','port','user','executable'])form.elements[`it-${key}`].value=settings.itProgram?.[key]??'';form.elements['it-enabled'].checked=settings.itProgram?.enabled===true;for(const key of ['host','instanceName','port','user'])form.elements[`sqlserver-${key==='instanceName'?'instance':key}`].value=settings.sqlServer?.[key]??'';form.elements['sqlserver-enabled'].checked=settings.sqlServer?.enabled===true;form.elements['sqlserver-encrypt'].checked=settings.sqlServer?.encrypt!==false;for(let index=0;index<3;index++)form.elements[`sqlserver-database-${index}`].value=settings.sqlServer?.databases?.[index]?.database??['Accounting','Complaints','Membership'][index];$('#sqlserver-password-state').textContent=settings.sqlServer?.hasPassword?'Password saved':'No password saved';$('#it-password-state').textContent=settings.itProgram?.hasPassword?'Password saved':'No password saved';$('#password-state').textContent=settings.hasPassword?'Password saved':'No password saved';$('#sales-password-state').textContent=settings.salesConnection?.hasPassword?'Password saved':'No password saved';$('#membership-password-state').textContent=settings.membership?.hasPassword?'Password saved':'No password saved';$('#membership-replica-password-state').textContent=settings.membershipReplica?.hasPassword?'Password saved':'No password saved';$('#audit-password-state').textContent=settings.ecpayAudit?.hasPassword?'Password saved':'No password saved';databaseFields.innerHTML=settings.databases.map((item,index)=>`<fieldset><legend>Office ${index+1}</legend><label>Display label<input name="label-${index}" required maxlength="80" value="${String(item.label).replaceAll('&','&amp;').replaceAll('"','&quot;')}"></label><label>Database name<input name="database-${index}" required maxlength="128" pattern="[A-Za-z0-9_$-]+" value="${String(item.database).replaceAll('&','&amp;').replaceAll('"','&quot;')}"></label></fieldset>`).join('');const salesDbs=settings.salesConnection?.databases||settings.databases;$('#sales-database-fields').innerHTML=salesDbs.map((item,index)=>`<fieldset><legend>Office ${index+1}</legend><label>Display label<input name="sales-label-${index}" required maxlength="80" value="${String(item.label).replaceAll('&','&amp;').replaceAll('"','&quot;')}"></label><label>Database name<input name="sales-database-${index}" required maxlength="128" pattern="[A-Za-z0-9_$-]+" value="${String(item.database).replaceAll('&','&amp;').replaceAll('"','&quot;')}"></label></fieldset>`).join('');toggleAudit();toggleItProgram();toggleSqlServer();toggleMembershipReplica();const historyResponse=await fetch('/api/connection-settings/history');if(historyResponse.ok)renderHistory((await historyResponse.json()).history)}catch(error){show(error.message||'Unable to load settings.','error')}}
 $('#test').onclick=()=>send('/api/connection-settings/test');$('#test-sales').onclick=()=>sendSales('/api/connection-settings/sales/test');$('#save-sales').onclick=()=>sendSales('/api/connection-settings/sales');$('#test-sqlserver').onclick=()=>send('/api/connection-settings/sql-server/test',payload().sqlServer);$('#save-sqlserver').onclick=()=>send('/api/connection-settings/sql-server',payload().sqlServer);$('#connection-history').onchange=()=>{$('#restore').disabled=!$('#connection-history').value};$('#restore').onclick=async()=>{const id=$('#connection-history').value;if(!id)return;busy(true);show('Testing and loading previous settings…');try{const response=await fetch('/api/connection-settings/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}),data=await response.json();if(!response.ok)throw new Error(data.error);await load();show(data.message,'success')}catch(error){show(error.message||'Unable to load previous settings.','error')}finally{busy(false)}};form.elements['membership-replica-enabled'].addEventListener('change',toggleMembershipReplica);form.elements['audit-enabled'].addEventListener('change',toggleAudit);form.elements['it-enabled'].addEventListener('change',toggleItProgram);form.elements['sqlserver-enabled'].addEventListener('change',toggleSqlServer);form.onsubmit=event=>{event.preventDefault();send('/api/connection-settings')};load();
 
+const membershipDepositsForm=$('#membership-deposits-form');
+const membershipDepositsStatus=$('#membership-deposits-status');
+function showMembershipDeposits(message,type){
+  membershipDepositsStatus.hidden=false;
+  membershipDepositsStatus.className=`settings-status ${type}`;
+  membershipDepositsStatus.textContent=message;
+}
+async function loadMembershipDeposits(){
+  try {
+    const response=await fetch('/api/connection-settings'),data=await response.json();
+    if(!response.ok)throw new Error(data.error);
+    for(const key of ['host','port','database','user','executable']){
+      if(data.membershipDeposits?.[key]!=null)membershipDepositsForm.elements[key].value=data.membershipDeposits[key];
+    }
+    membershipDepositsForm.elements.password.placeholder=data.membershipDeposits?.hasPassword?'Password saved':'';
+  }catch(error){showMembershipDeposits(error.message,'error');}
+}
+async function sendMembershipDeposits(test){
+  if(!membershipDepositsForm.reportValidity())return;
+  const buttons=[...membershipDepositsForm.querySelectorAll('button')];
+  for(const button of buttons)button.disabled=true;
+  showMembershipDeposits('Checking MySQL 8.4…','info');
+  try {
+    const body=Object.fromEntries(new FormData(membershipDepositsForm));
+    const response=await fetch('/api/connection-settings/membership-deposits'+(test?'/test':''),{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error);
+    if(!test){
+      membershipDepositsForm.elements.password.value='';
+      membershipDepositsForm.elements.password.placeholder='Password saved';
+    }
+    showMembershipDeposits(test?data.message:`Connection saved. ${data.message}`,'success');
+  }catch(error){showMembershipDeposits(error.message,'error');}
+  finally{for(const button of buttons)button.disabled=false;}
+}
+$('#test-membership-deposits').onclick=()=>sendMembershipDeposits(true);
+membershipDepositsForm.onsubmit=event=>{event.preventDefault();sendMembershipDeposits(false);};
+loadMembershipDeposits();
+
 const reportPrintForm=$('#reports-print-form'),reportPrintDefaults={pageSize:'letter',orientation:'portrait',margin:'0.45',textSize:'normal',printColors:true,repeatTableHeaders:true,fitWideTables:false};
 let reportPrintProfiles={default:{...reportPrintDefaults},reports:{}};
 function fillReportPrintSettings(settings){for(const [key,value]of Object.entries(settings)){const field=reportPrintForm.elements.namedItem(key);if(!field)continue;if(field.type==='checkbox')field.checked=Boolean(value);else field.value=value}}
